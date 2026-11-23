@@ -326,12 +326,12 @@ def scan(env: Env) -> dict:
 
 # ---------------------------------------------------------------- skills: sync, delete, promote
 
-def sync_skills(env: Env, dry_run: bool = True) -> list:
-    """Make each skill present in both tools and linked to one real folder in `store`."""
+def sync_skills(env: Env, dry_run: bool = True, only: str | None = None) -> list:
+    """Make each skill present in both tools and linked to one real folder in `store` (just `only`, when given)."""
     plan, homes, trash = [], env.homes, Trash(env)
     for row in scan_skills(env):
         name, status = row["name"], row["status"]
-        if status == "ok":
+        if status == "ok" or (only and name != only):
             continue
         if status not in ("claude only", "codex only"):
             plan.append({"name": name, "action": "skip", "note": f"{status}: fix by hand", "ok": False})
@@ -382,6 +382,29 @@ def delete_skill(env: Env, name: str, dry_run: bool = True) -> dict:
             if os.path.lexists(p):
                 t.move(p)
         return {"plan": plan, "trash": t.save()}
+    return {"plan": plan}
+
+
+def set_skill_tool(env: Env, name: str, tool: str, present: bool, dry_run: bool = True) -> dict:
+    """Add one skill to a single tool (same linking as sync) or take it out of that tool only.
+    Removing trashes just that tool's link or folder: the other tool and the stored folder stay."""
+    _check_name(name)
+    if tool not in env.homes:
+        raise ValueError(f"tool must be claude or codex, not {tool!r}")
+    entry = env.homes[tool] / name
+    if not present:
+        if not _kind(entry):
+            raise ValueError(f"{name} is not in {tool}")
+        if not dry_run:
+            t = Trash(env)
+            t.move(entry)
+            return {"plan": [str(entry)], "trash": t.save()}
+        return {"plan": [str(entry)]}
+    if _kind(entry):
+        raise ValueError(f"{name} is already in {tool} ({_kind(entry)})")
+    plan = [p for p in sync_skills(env, dry_run, only=name)]
+    if not plan or not plan[0].get("ok"):
+        raise ValueError((plan[0].get("note") if plan else None) or f"{name} is not in the other tool, so there is nothing to add from")
     return {"plan": plan}
 
 
@@ -704,6 +727,8 @@ def handle(action: str, body: dict, env: Env | None = None) -> dict:
         return {"plan": sync_skills(env, dry)}
     if action == "delete_skill":
         return delete_skill(env, str(body.get("name", "")), dry)
+    if action == "set_skill_tool":
+        return set_skill_tool(env, str(body.get("name", "")), str(body.get("tool", "")), bool(body.get("present")), dry)
     if action == "promote_skill":
         return promote_skill(env, str(body.get("path", "")), str(body.get("mode", "link")), bool(body.get("overwrite")), dry)
     if action == "add_plugin":

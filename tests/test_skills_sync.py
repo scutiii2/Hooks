@@ -261,3 +261,35 @@ def test_import_skips_unchanged_skills_but_still_links_them(env, tmp_path):
     done = s.import_bundle(env, out["file"], dry_run=False)
     assert done["skills"] == 1 and (env.store / "other" / "SKILL.md").read_text() == "o1"
     assert status(env) == {"same": "ok", "other": "ok"}  # the missing codex link of `same` was added
+
+
+def test_set_skill_tool_removes_from_one_tool_and_adds_to_the_other(env):
+    src = skill(env.store, "both")
+    link(env, "claude", src); link(env, "codex", src)
+    plan = s.set_skill_tool(env, "both", "codex", False)["plan"]
+    assert len(plan) == 1 and status(env) == {"both": "ok"}  # dry run: nothing changed
+    out = s.set_skill_tool(env, "both", "codex", False, dry_run=False)
+    assert status(env) == {"both": "claude only"} and src.exists()  # the store and Claude stay
+    with pytest.raises(ValueError, match="not in codex"):
+        s.set_skill_tool(env, "both", "codex", False)
+    s.restore(env, out["trash"])
+    assert status(env) == {"both": "ok"}
+    s.set_skill_tool(env, "both", "claude", False, dry_run=False)
+    assert status(env) == {"both": "codex only"}
+    s.set_skill_tool(env, "both", "claude", True, dry_run=False)  # linked back from Codex's copy
+    assert status(env) == {"both": "ok"}
+    with pytest.raises(ValueError, match="already in"):
+        s.set_skill_tool(env, "both", "claude", True)
+    with pytest.raises(ValueError, match="tool must be"):
+        s.set_skill_tool(env, "both", "gemini", True)
+
+
+def test_set_skill_tool_adds_one_skill_only_and_adopts_a_real_folder(env):
+    skill(env.homes["claude"], "real")  # a real folder in Claude only
+    link(env, "claude", skill(env.store, "other"))  # another skill missing in Codex: must not change
+    s.set_skill_tool(env, "real", "codex", True, dry_run=False)
+    assert status(env) == {"real": "ok", "other": "claude only"}
+    assert (env.store / "real" / "SKILL.md").is_file()
+    with pytest.raises(ValueError):
+        s.set_skill_tool(env, "ghost", "claude", True)
+    assert s.handle("set_skill_tool", {"name": "other", "tool": "codex", "present": True}, env)["plan"][0]["name"] == "other"

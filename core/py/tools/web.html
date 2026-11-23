@@ -904,7 +904,17 @@ async function loadSkills() {
   const n = $("#n-skills"); n.hidden = false; n.textContent = SK.skills.length;
   renderSkills();
 }
-const trashDate = (id) => id.replace(/(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/, "$1-$2-$3 $4:$5:$6");
+// One button per tool: take the skill out of just that tool, or link it in from the other one.
+function toolButtons(s) {
+  return ["claude", "codex"].map((tool) => {
+    const label = tool === "claude" ? "Claude" : "Codex", other = tool === "claude" ? s.codex : s.claude;
+    const base = `data-act="tool-skill" data-name="${esc(s.name)}" data-tool="${tool}"`;
+    if (s[tool]) return `<button class="btn sm ghost" ${base} data-present="0" title="Take it out of ${label} only; the other tool keeps it">Remove from ${label}</button>`;
+    if (other === "link" || other === "dir") return `<button class="btn sm" ${base} data-present="1" title="Link it into ${label} from the other tool">Add to ${label}</button>`;
+    return "";
+  }).join("");
+}
+const trashDate =(id) => id.replace(/(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/, "$1-$2-$3 $4:$5:$6");
 const PANELS = {
   global: () => {
     const q = skFilter.toLowerCase(), bad = SK.skills.filter((s) => s.status !== "ok").length;
@@ -913,7 +923,7 @@ const PANELS = {
     <div class="tablewrap"><table class="t"><thead><tr><th>Skill</th><th>Claude</th><th>Codex</th><th>Status</th><th>Source</th><th></th></tr></thead><tbody>
     ${list.map((s) => `<tr><td class="mono">${esc(s.name)}</td><td>${mark(s.claude)}</td><td>${mark(s.codex)}</td><td>${stPill(s.status)}</td>
       <td class="muted">${s.in_store ? "global store" : "project: " + esc((s.source || "").split(/[\\/]\.agents[\\/]/)[0].split(/[\\/]/).pop())}</td>
-      <td><div class="row-actions"><button class="btn sm ghost danger" data-act="del-skill" data-name="${esc(s.name)}">Delete</button></div></td></tr>`).join("") || '<tr><td colspan="6" class="muted" style="text-align:center;padding:32px">No skills match.</td></tr>'}
+      <td><div class="row-actions">${toolButtons(s)}<button class="btn sm ghost danger" data-act="del-skill" data-name="${esc(s.name)}" title="Remove it from both tools and trash the stored folder">Delete</button></div></td></tr>`).join("") || '<tr><td colspan="6" class="muted" style="text-align:center;padding:32px">No skills match.</td></tr>'}
     </tbody></table></div></div>`;
   },
   project: () => {
@@ -964,6 +974,9 @@ function renderSkills() {
 }
 const onlyProject = () => SK.project.skills.filter((s) => !s.global);
 const ACTS = {
+  "tool-skill": (d) => { const on = d.present === "1", label = d.tool === "claude" ? "Claude" : "Codex";
+    return change({ action: "set_skill_tool", name: d.name, tool: d.tool, present: on },
+      on ? `Add skill ${d.name} to ${label}` : `Remove skill ${d.name} from ${label} only`); },
   "del-skill": (d) => change({ action: "delete_skill", name: d.name }, `Delete skill ${d.name} from Claude and Codex`),
   reveal: (d) => reveal(d.path),
   promote: (d, b) => { const s = onlyProject()[+d.i]; const mode = $(".seg [aria-pressed=true]", b.closest("tr")).dataset.m;
