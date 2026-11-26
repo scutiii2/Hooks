@@ -10,7 +10,7 @@ import os
 from core.py.json_store import JsonStore
 from core.py.paths import data_path
 
-VERIFIED = "2026-10-27"
+VERIFIED = "2026-11-26"
 CHECK_EVERY_DAYS = 30
 
 BUILTINS = {
@@ -50,6 +50,13 @@ BUILTINS = {
     'anthropic-skills:deep-research': 'Research a topic across many sources and write a comprehensive narrative report',
     'anthropic-skills:google-workspace': "Create or change a Google Doc, Sheet or Slides file in the person's Drive",
     'plugin-authoring': "Make a mod: a panel, status line, toast, slash command or hook that changes Claude's own interface",
+    'tokeneconomizer:config': "Show or change TokenEconomizer's settings, turning each mechanism on or off",
+    'tokeneconomizer:facts': 'Earlier name of tokeneconomizer:microskills',
+    'tokeneconomizer:microskills': 'Show the repository facts TokenEconomizer learned and injects at session start',
+    'tokeneconomizer:repos': 'List or merge the repositories TokenEconomizer keeps state for',
+    'tokeneconomizer:status': 'Show what TokenEconomizer has learned for this repository and what it has done',
+    'tokeneconomizer:toolprune': 'Review, restore or apply the tools TokenEconomizer left out of sessions',
+    'tokeneconomizer:untool': 'Earlier name of tokeneconomizer:toolprune',
 }
 
 
