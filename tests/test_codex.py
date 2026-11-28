@@ -26,7 +26,7 @@ def test_codex_install_is_idempotent_and_keeps_other_hooks(tmp_path, capsys):
     assert any("hooks.skill_router.hook --host codex" in c for c in _commands(path, "UserPromptSubmit"))
     after = _commands(path, "PostToolUse")
     assert any("log_followed --host codex" in c for c in after)
-    assert any("noise-filter-posttooluse.js" in c for c in after)
+    assert not any("noise" in c for c in after)
     manage_hooks.add(str(path), "codex")
     assert json.loads(path.read_text()) == added
     manage_hooks.remove(str(path), "codex")

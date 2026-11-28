@@ -78,8 +78,8 @@ GROUPS = {
         ("PostToolUse", "Write|Edit|MultiEdit", [_claude([f"{ROOT}/hooks/source_of_truth/source_of_truth.py"], 10, only="Edit(**/*.md)")]),
         ("PostToolUse", "Skill", [_claude([RUN_HOOK, "core.py.tools.log_followed"], 5)]),
     ],
-    # On Codex, noise_filter trims after the command (a rewrite would need an auto-approval and a POSIX shell), and
-    # log_followed reads which SKILL.md a command loads (Codex has no Skill tool).
+    # Not on Codex: noise_filter (a rewrite would need an auto-approval and a POSIX shell, and a replaced result does
+    # not reach commands run by Codex's code mode). log_followed reads which SKILL.md a command loads (no Skill tool).
     "codex": [
         ("SessionStart", None, [
             _codex("node", f"{ROOT}/hooks/coding_rules/coding-rules-inject.js", timeout=10, status="Loading coding rules..."),
@@ -89,7 +89,6 @@ GROUPS = {
         ("UserPromptSubmit", None, [_codex(CODEX_PYTHON, RUN_HOOK, "hooks.skill_router.hook", "--host", "codex", timeout=10)]),
         ("PostToolUse", "apply_patch|Bash", [_codex(CODEX_PYTHON, f"{ROOT}/hooks/source_of_truth/source_of_truth.py", timeout=10)]),
         ("PostToolUse", "Bash", [
-            _codex("node", f"{ROOT}/hooks/noise_filter/noise-filter-posttooluse.js", timeout=10),
             _codex(CODEX_PYTHON, RUN_HOOK, "core.py.tools.log_followed", "--host", "codex", timeout=5)]),
     ],
 }

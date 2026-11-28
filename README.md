@@ -169,11 +169,11 @@ This adds the hooks below to `~/.codex/hooks.json` (`--host codex remove` takes 
 | `source_of_truth` | yes: SessionStart, and after `apply_patch` / Bash |
 | `token_economizer_patch` | yes: SessionStart (it already patched both hosts) |
 | `skill_router` | yes: `--host codex`. Its catalog is `.agents/skills` (project and `~/.agents`) plus the skills of Codex plugins. The tag tells Codex to use `$skill`, so no global protocol file is needed |
-| `noise_filter` | yes, differently: after a noisy shell command, `noise-filter-posttooluse.js` shows the model the trimmed output in place of the result (`continue: false` with `reason`). The command is not rewritten, because Codex accepts a rewrite only with an auto-approval and runs `pwsh.exe` on Windows. A trimmed text over about 8,000 characters leaves the result alone, and an unknown exit code keeps up to 200 lines whole |
+| `noise_filter` | no: Codex accepts a command rewrite only together with an auto-approval and runs `pwsh.exe` on Windows. Replacing the result afterwards (tried 2026-11-28 in a real session) does not reach commands run by Codex's code mode: the script still got the full output |
 | followed-tracking | yes, differently: Codex has no Skill tool, so a shell command that names a `skills/.../SKILL.md` counts as loading that skill (a skill loaded another way is missed). Codex suggestions count as `followed` / `ignored?` only from the first such record on |
 | `hide_plugin_windows` | no: Codex trusts a hook by its content, so rewrapping plugin hooks would switch them off until you review them again after each plugin update |
 
-The command strings were checked to run in bash, cmd and PowerShell, and the stdin and stdout fields follow Codex's hook documentation (`prompt`, `tool_name`, `hookSpecificOutput.additionalContext`). The run logs show `coding_rules`, `source_of_truth`, `token_economizer_patch`, `session_temp_cleanup` and `skill_router` running under Codex. **Not checked in a live Codex session:** the `noise_filter` and followed-tracking hooks, added 2026-11-28; Codex documents neither the shell result's shape nor the replacement in full. After a noisy command, `.data/noise_filter/runs.jsonl` should hold a `host: codex` line.
+The command strings were checked to run in bash, cmd and PowerShell, and the stdin and stdout fields follow Codex's hook documentation (`prompt`, `tool_name`, `hookSpecificOutput.additionalContext`). The run logs show `coding_rules`, `source_of_truth`, `token_economizer_patch`, `session_temp_cleanup` and `skill_router` running under Codex. Followed-tracking was checked in a real Codex session on 2026-11-28.
 
 If `~/.codex/hooks.json` already has hooks from before the restructure (an entry for `TokenEconomizerPatch/te_patch.py`, or a copy of `noise-filter-pretooluse.js` under `~/.codex/hooks/`), they are not touched. The first points at a path that no longer exists, so remove it in `/hooks`.
 
@@ -221,7 +221,7 @@ core/                   # shared code, one folder per language; both write the s
 hooks/
 ├── skill_router/       # skill picker: catalog, built-ins, picker, hook, state, toggle, config.json
 ├── coding_rules/       # SessionStart: injects my global coding rules (node)
-├── noise_filter/       # Claude PreToolUse / Codex PostToolUse (Bash): trims long output of installs, builds, full test runs (node); review 2026-11-19, remove if it saves under 10%
+├── noise_filter/       # PreToolUse(Bash): trims long output of installs, builds, full test runs (node); review 2026-11-19, remove if it saves under 10%
 ├── source_of_truth/    # keeps AGENTS.md as the single source for CLAUDE.md and skills
 ├── hide_plugin_windows/   # SessionStart: wraps plugin hooks so they open no terminal window (Windows)
 └── token_economizer_patch/   # reapplies my patch on TokenEconomizer after updates

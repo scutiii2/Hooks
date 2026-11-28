@@ -55,9 +55,6 @@ function isNoisy(raw) {
 // Program and subcommand only ("pip install"), so the log never holds arguments such as tokens.
 const label = (command) => command.trim().split(/\s+/).slice(0, 2).join(' ').replace(/[^\w .:-]/g, '').slice(0, 40);
 
-module.exports = { isNoisy, label };
-if (require.main !== module) return; // the Codex hook only needs the two functions
-
 const chunks = [];
 process.stdin.on('data', (d) => chunks.push(d));
 process.stdin.on('end', () => {

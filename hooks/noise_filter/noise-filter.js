@@ -79,8 +79,13 @@ function trim(lines) {
   return { text: out.join('\n') + '\n', kept: kept.length };
 }
 
-// Returns {text, total, kept}; short output, or a short failed run, comes back whole (kept === total).
-function filter(raw, failed) {
+const chunks = [];
+process.stdin.on('data', (d) => chunks.push(d));
+process.stdin.on('end', () => {
+  const endedAt = Date.now();
+  const raw = Buffer.concat(chunks).toString('utf8');
+  const code = exitCode();
+
   // A `\r` not followed by `\n` means "redraw this line" (progress bars).
   // Collapse each redraw run down to nothing — only the final `\n`-terminated
   // state of a line survives.
@@ -89,24 +94,15 @@ function filter(raw, failed) {
   if (lines.length && lines[lines.length - 1] === '') lines.pop();
 
   const total = lines.length;
+  const failed = code !== null && code !== 0;
   if (total <= SHORT_OUTPUT_THRESHOLD || (failed && total <= FAILED_KEEP_LINES)) {
-    return { text: lines.join('\n') + (lines.length ? '\n' : ''), total, kept: total };
+    const out = lines.join('\n') + (lines.length ? '\n' : '');
+    process.stdout.write(out);
+    log(raw, out, total, total, code, endedAt);
+    return;
   }
-  return { ...trim(lines), total };
-}
 
-function main() {
-  const chunks = [];
-  process.stdin.on('data', (d) => chunks.push(d));
-  process.stdin.on('end', () => {
-    const endedAt = Date.now();
-    const raw = Buffer.concat(chunks).toString('utf8');
-    const code = exitCode();
-    const { text, total, kept } = filter(raw, code !== null && code !== 0);
-    process.stdout.write(text);
-    log(raw, text, total, kept, code, endedAt);
-  });
-}
-
-module.exports = { filter };
-if (require.main === module) main();
+  const { text, kept } = trim(lines);
+  process.stdout.write(text);
+  log(raw, text, total, kept, code, endedAt);
+});

@@ -86,40 +86,6 @@ def test_failed_run_over_200_lines_is_trimmed(root):
     assert "[noise-filter] kept" in run_filter(root, text, code=1)
 
 
-def codex_hook(root, command, response):
-    hook = root / "hooks" / "noise_filter" / "noise-filter-posttooluse.js"
-    payload = json.dumps({"tool_name": "Bash", "session_id": "s", "tool_input": {"command": command},
-                          "tool_response": response})
-    out = subprocess.run([NODE, str(hook)], input=payload, capture_output=True, text=True, encoding="utf-8",
-                         check=True).stdout
-    return json.loads(out) if out else None
-
-
-LONG = "".join(f"line {i}\n" for i in range(300))
-
-
-@pytest.mark.parametrize("response", [f"Process exited with code 0\nOutput:\n{LONG}",
-                                      {"output": LONG, "metadata": {"exit_code": 0}}])
-def test_codex_result_is_replaced_by_the_trimmed_output(root, response):
-    answer = codex_hook(root, "npm install", response)
-    assert answer["continue"] is False and "decision" not in answer
-    assert "exit code 0" in answer["reason"] and "line 299" in answer["reason"] and "line 100\n" not in answer["reason"]
-    rec = last_log(root)
-    assert rec["outcome"] == "trimmed" and rec["host"] == "codex" and rec["bytes_out"] < rec["bytes_in"]
-
-
-@pytest.mark.parametrize("command, response, outcome", [
-    ("ls", LONG, "skipped"),                                               # not a noisy command
-    ("npm install", "short\n", "passthrough"),
-    ("npm install", "".join(f"line {i}\n" for i in range(150)), "passthrough"),  # exit code unknown: kept whole
-    ("npm install", {"other": 1}, "skipped"),                              # a shape without output text
-    ("npm install", "".join(f"error {i} {'x' * 80}\n" for i in range(200)) + LONG, "skipped"),  # trimmed but too long
-])
-def test_codex_result_is_left_alone(root, command, response, outcome):
-    assert codex_hook(root, command, response) is None
-    assert last_log(root)["outcome"] == outcome
-
-
 def test_warning_lines_keep_no_context(root):
     lines = [f"line {i}" for i in range(300)]
     lines[100] = "npm warn deprecated foo"
