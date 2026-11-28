@@ -76,7 +76,10 @@ The labels stay apart from `.memory/core/labeled.jsonl`, so `export` never mixes
 
 **Several accepted skills (added 2026-11-28):** in `label user` and `review` the user may type several skills,
 comma separated (numbers, names or parts of names), when suggesting any one of them alone would be right. `none`
-cannot be combined. One choice is stored as a string, several as a list. Claude's labels stay single.
+cannot be combined. One choice is stored as a string, several as a list. `label claude` may give up to 3 skills
+per message under the same rule. `review` then offers each of Claude's skills and Jev's pick as options; a row
+whose Jev pick is among Claude's skills counts as agreement, and a spot check counts as changed when the user
+rejects any of Claude's skills.
 
 ## 3. `review`
 

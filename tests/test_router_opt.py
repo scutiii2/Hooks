@@ -177,7 +177,7 @@ def test_loop_stops_cleanly_when_a_call_is_blocked(tmp_path):
 def test_claude_labels_skip_test_rows_and_invalid_names(tmp_path):
     labels = Labels(_store(tmp_path).labels)
     rows = [_sample_row(1), _sample_row(2), _sample_row(3, "test", text="hidden test text")]
-    claude = _Claude({"labels": [{"index": 0, "skill": "a"}, {"index": 1, "skill": "ghost"}]},
+    claude = _Claude({"labels": [{"index": 0, "skills": ["a", "a"]}, {"index": 1, "skills": ["a", "none"]}]},
                      {"labels": []})
     assert label_with_claude(rows, labels, [("a", "x")], claude, out=lambda _: None) == 1
     assert labels.current() == {1: "a"}
@@ -345,3 +345,18 @@ def test_optimizer_treats_any_accepted_skill_as_right():
     optimizer = Optimizer(replayer, _Claude({"edits": []}), {1: ["a", "z"]}, Floors(60, {}), [("a", "alpha")])
     assert optimizer._errors([_sample_row(1)], {}) == []
     assert optimizer._propose([{"message": "m", "expected": ["a", "z"], "got": "none"}], {}, []) == {}
+
+
+def test_claude_may_label_several_skills_and_review_offers_them(tmp_path):
+    labels = Labels(_store(tmp_path).labels)
+    claude = _Claude({"labels": [{"index": 0, "skills": ["a", "b"]}]})
+    names = {"a", "b", "c"}
+    assert label_with_claude([_sample_row(1)], labels, [(n, "x") for n in names], claude, out=lambda _: None) == 0
+    assert labels.current() == {1: ["a", "b"]}
+    shown = []
+    review([_sample_row(1, predicted="c")], labels, names, lambda _: "1,2,3", shown.append)
+    assert sorted(labels.current()[1]) == ["a", "b", "c"] and any("3) " in s for s in shown)
+    labels.add(2, ["a", "b"], "claude", "batch")  # Jev picked one of them: agreement, spot check only
+    shown.clear()
+    review([_sample_row(2, predicted="b")], labels, names, lambda _: "a", shown.append)
+    assert any("[spot check]" in s for s in shown) and any("changed 1 of 1" in s for s in shown)
