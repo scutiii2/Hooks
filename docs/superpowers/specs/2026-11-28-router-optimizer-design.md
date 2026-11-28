@@ -139,6 +139,26 @@ Each round:
   Nothing else changes the live config.
 - An override for a skill that is not in the catalog is ignored by `catalog.py`.
 
+## Claude call approval and audit
+
+Added 2026-11-28 after an audit of the first version. It applies to every call from `label claude` and `optimize`.
+
+- Before each attempt (retries included) the command shows purpose, call number and cap, attempt, model, message
+  count, characters, program path and endpoint. `y` sends, `v` shows the full prompt, `n` stops, `a` approves the
+  rest of this command.
+- No interactive terminal, or no answer, means no. There is no flag that skips approval.
+- `--max-claude-calls` (default 40) caps sent calls per command. A declined call ends the command; saved labels and
+  kept edits stay.
+- `.data/skill_router/opt/claude_calls.jsonl` records every attempt, declined ones included: a `decision` line before
+  sending and a `result` line after (answer or error, actual model, tokens, list-price estimate, duration, tool
+  denials). It holds full prompts and is never rotated. If it cannot be written, no call is made.
+- `router_opt audit` lists the calls and totals; `audit --show N` prints one call in full.
+- The child process does not get `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `TYPESAFE_API_KEY`. A
+  `ANTHROPIC_BASE_URL` other than `https://api.anthropic.com` blocks the call.
+- Privacy rules run again before rows are sent for labeling or as optimizer errors.
+- Not covered: Jev calls need no approval, and the web page does not show this log. The `.data/` backup export
+  includes it.
+
 ## Errors
 
 - A missing step (no sample, no labels, no key) ends with one line that names the command to run.

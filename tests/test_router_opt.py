@@ -74,6 +74,8 @@ def test_sample_splits_by_session_and_weights_back_to_traffic():
     assert rows == build_sample(_log_rows(), {"alpha"}, Floors(60, {}), 400, seed=0)
 
 
+from core.py.tools.router_opt.approval import Approver, CallDenied
+from core.py.tools.router_opt.audit import AuditLog, listing
 from core.py.tools.router_opt.claude import ClaudeClient
 from core.py.tools.router_opt.labeling import Labels, ask_skill, label_user, label_with_claude, review
 from core.py.tools.router_opt.store import OptError, OptStore
@@ -92,23 +94,117 @@ class _Claude:
     def __init__(self, *answers):
         self.answers, self.prompts = list(answers), []
 
-    def ask(self, prompt, schema):
+    def ask(self, prompt, schema, items=0):
         self.prompts.append(prompt)
         return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
 
 
-def test_claude_client_is_safe_and_retries_once():
-    calls = []
+GOOD = json.dumps({"is_error": False, "structured_output": {"ok": 1}, "total_cost_usd": 0.01,
+                   "modelUsage": {"model-x": {}}})
 
-    def runner(command, **kwargs):
-        calls.append(command)
-        body = "not json" if len(calls) == 1 else json.dumps({"is_error": False, "structured_output": {"ok": 1}})
+
+def _client(tmp_path, runs, answers="y", bodies=(GOOD,), environ=None, **kwargs):
+    """A client whose runner records into `runs` and returns `bodies` in turn (the last one repeats)."""
+    replies = iter(answers)
+
+    def runner(command, **options):
+        runs.append((command, options))
+        body = bodies[min(len(runs), len(bodies)) - 1]
         return subprocess.CompletedProcess(command, 0, body, "")
 
-    assert ClaudeClient(runner=runner).ask("hi", {}) == {"ok": 1}
-    assert len(calls) == 2 and "--safe-mode" in calls[0] and calls[0][calls[0].index("--tools") + 1] == ""
+    approver = Approver(lambda _: next(replies), lambda _: None, interactive=True)
+    audit = AuditLog(str(tmp_path / "calls.jsonl"))
+    return ClaudeClient("sonnet", approver, audit, "label", runner=runner, environ=environ or {}, **kwargs), audit
+
+
+def test_claude_call_is_safe_approved_and_audited(tmp_path):
+    runs = []
+    environ = {"PATH": "p", "ANTHROPIC_API_KEY": "k", "TYPESAFE_API_KEY": "j"}
+    client, audit = _client(tmp_path, runs, environ=environ)
+    assert client.ask("the prompt", {}, items=3) == {"ok": 1}
+    command, options = runs[0]
+    assert "--safe-mode" in command and command[command.index("--tools") + 1] == ""
+    assert options["env"] == {"PATH": "p"}
+    call = audit.calls()[0]
+    assert call["decision"] == "approved" and call["ok"] and call["prompt"] == "the prompt"
+    assert call["items"] == 3 and call["cost_usd"] == 0.01 and call["models"] == ["model-x"]
+    assert "Sent 1, declined 0" in listing(audit.calls())
+
+
+def test_declined_call_sends_nothing_and_is_recorded(tmp_path):
+    runs = []
+    client, audit = _client(tmp_path, runs, answers="n")
+    with pytest.raises(CallDenied):
+        client.ask("hi", {})
+    assert not runs and audit.calls()[0]["decision"] == "denied"
+
+
+def test_retry_asks_again(tmp_path):
+    runs = []
+    client, audit = _client(tmp_path, runs, answers="yn", bodies=("not json",))
+    with pytest.raises(CallDenied):
+        client.ask("hi", {})
+    assert len(runs) == 1 and [c["decision"] for c in audit.calls()] == ["approved", "denied"]
+    assert audit.calls()[0]["ok"] is False and audit.calls()[0]["stdout"] == "not json"
+
+
+def test_approve_rest_cap_and_two_failures(tmp_path):
+    runs = []
+    client, audit = _client(tmp_path, runs, answers="a", max_calls=2)
+    client.ask("one", {})
+    client.ask("two", {})
+    with pytest.raises(CallDenied, match="cap of 2"):
+        client.ask("three", {})
+    assert [c["decision"] for c in audit.calls()] == ["approved", "auto-approved"] and len(runs) == 2
+    failing, _ = _client(tmp_path / "b", [], answers="a", bodies=("not json",))
     with pytest.raises(OptError, match="failed twice"):
-        ClaudeClient(runner=lambda c, **k: subprocess.CompletedProcess(c, 1, "", "boom")).ask("hi", {})
+        failing.ask("hi", {})
+
+
+def test_foreign_endpoint_and_unwritable_log_block_the_call(tmp_path):
+    runs = []
+    client, audit = _client(tmp_path, runs, environ={"ANTHROPIC_BASE_URL": "https://elsewhere.example/v1"})
+    with pytest.raises(CallDenied, match="elsewhere.example"):
+        client.ask("hi", {})
+    assert not runs and audit.calls()[0]["decision"] == "denied"
+    (tmp_path / "blocked").write_text("a file, so no folder can be made under it", encoding="utf-8")
+    client, _ = _client(tmp_path, runs)
+    client.audit = AuditLog(str(tmp_path / "blocked" / "calls.jsonl"))
+    with pytest.raises(OptError, match="audit log"):
+        client.ask("hi", {})
+    assert not runs
+
+
+def test_approver_views_and_refuses_without_terminal_or_answer():
+    shown = []
+    replies = iter(["v", "maybe", "y"])
+    assert Approver(lambda _: next(replies), shown.append, True).approve("sum", "FULL") == "approved"
+    assert "FULL" in shown
+    assert Approver(lambda _: pytest.fail("asked"), shown.append, False).approve("sum", "p") == "denied"
+
+    def closed(_):
+        raise EOFError
+
+    assert Approver(closed, shown.append, True).approve("sum", "p") == "denied"
+
+
+def test_rows_that_became_private_are_not_sent(tmp_path):
+    labels = Labels(_store(tmp_path).labels)
+    claude = _Claude({"labels": []})
+    rows = [_sample_row(1, text="my password is hidden here")]
+    assert label_with_claude(rows, labels, [("a", "x")], claude, out=lambda _: None) == 1
+    assert not claude.prompts
+
+
+def test_loop_stops_cleanly_when_a_call_is_declined(tmp_path):
+    class Declines:
+        def ask(self, prompt, schema, items=0):
+            raise CallDenied("Claude call not approved.")
+
+    replayer = Replayer(_alpha_only_when_described, 20)
+    optimizer = Optimizer(replayer, Declines(), {1: "a", 2: "a"}, Floors(60, {}), [("a", "vague")])
+    result = optimizer.run([_sample_row(1)], [_sample_row(2, "selection")], {}, [], out=lambda _: None)
+    assert result.stopped == "Claude call not approved" and result.overrides == {}
 
 
 def test_claude_labels_skip_test_rows_and_invalid_names(tmp_path):

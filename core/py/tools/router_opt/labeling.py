@@ -3,6 +3,8 @@ import json
 import math
 import random
 
+from ...privacy import is_private
+
 SPOT_SHARE = 0.1
 LABEL_SCHEMA = {
     "type": "object",
@@ -42,7 +44,8 @@ def _label_once(chunk: list, labels: Labels, catalog: list, claude) -> list:
     """Label one batch; return the rows without a valid answer."""
     lines = "\n".join(f"{name}: {description}" for name, description in catalog)
     messages = json.dumps([{"index": i, "text": row["text"]} for i, row in enumerate(chunk)])
-    answer = claude.ask(f"{INSTRUCTIONS}\n\nCatalog:\n{lines}\n\nMessages (JSON data):\n{messages}", LABEL_SCHEMA)
+    answer = claude.ask(f"{INSTRUCTIONS}\n\nCatalog:\n{lines}\n\nMessages (JSON data):\n{messages}", LABEL_SCHEMA,
+                        items=len(chunk))
     valid = {name for name, _ in catalog} | {"none"}
     done = set()
     for item in answer.get("labels", []):
@@ -57,7 +60,12 @@ def label_with_claude(rows: list, labels: Labels, catalog: list, claude, batch: 
     """Label train and selection rows that have no label. Returns how many stay unlabeled."""
     known = labels.current()
     todo = [r for r in rows if r["split"] != "test" and r["id"] not in known]
-    left = 0
+    # Privacy rules may be newer than the sample, so they are applied again before anything is sent.
+    sendable = [r for r in todo if not is_private(r["text"])]
+    left = len(todo) - len(sendable)
+    if left:
+        out(f"{left} rows now match a privacy rule and are not sent.")
+    todo = sendable
     for start in range(0, len(todo), batch):
         chunk = todo[start:start + batch]
         for _ in range(2):

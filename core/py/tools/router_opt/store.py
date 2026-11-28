@@ -30,6 +30,7 @@ class OptStore:
         self.report_path = os.path.join(self.data, "test_report.json")
         self.cache = JsonlLog(os.path.join(self.data, "cache.jsonl"))
         self.labels = JsonlLog(os.path.join(memory, "opt_labels.jsonl"))
+        self.claude_calls_path = os.path.join(self.data, "claude_calls.jsonl")
 
     @staticmethod
     def _require(path: str, step: str):

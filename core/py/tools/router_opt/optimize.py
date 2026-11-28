@@ -2,6 +2,8 @@
 import json
 from dataclasses import dataclass
 
+from ...privacy import is_private
+from .approval import CallDenied
 from .replay import CallCapReached
 from .scoring import Floors, outcomes, score, suggestion
 from .store import OptError
@@ -68,7 +70,7 @@ class Optimizer:
         wrong = []
         for row in sorted(rows, key=lambda r: -r["weight"]):
             got = suggestion(results[row["id"]]["skill"], results[row["id"]]["confidence"], self.floors)
-            if got != self.labels[row["id"]]:
+            if got != self.labels[row["id"]] and not is_private(row["text"]):  # errors go to Claude
                 wrong.append({"message": row["text"], "expected": self.labels[row["id"]], "got": got})
         return wrong[:MAX_ERRORS]
 
@@ -77,7 +79,7 @@ class Optimizer:
         involved = {e[k] for e in errors for k in ("expected", "got")}
         payload = {"errors": errors, "descriptions": {n: descriptions[n] for n in sorted(involved & set(descriptions))},
                    "rejected": rejected}
-        answer = self.claude.ask(f"{INSTRUCTIONS}\n\n{json.dumps(payload)}", EDIT_SCHEMA)
+        answer = self.claude.ask(f"{INSTRUCTIONS}\n\n{json.dumps(payload)}", EDIT_SCHEMA, items=len(errors))
         return valid_edits(answer.get("edits", []), descriptions, rejected)
 
     def run(self, train: list, selection: list, overrides: dict, rejected: list, rounds: int = 8,
@@ -113,4 +115,6 @@ class Optimizer:
                     break
         except CallCapReached:
             stopped = "call cap"
+        except CallDenied as e:
+            stopped = str(e).rstrip(".")
         return Result(overrides, rejected, before, best, stopped)

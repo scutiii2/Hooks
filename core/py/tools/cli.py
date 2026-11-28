@@ -26,7 +26,7 @@ COMMANDS = {
     "label": (["-m", "core.py.tools.label_review"], "skill", "review and correct logged predictions"),
     "export": (["-m", "core.py.tools.export_training_data"], "skill", "labeled data to training JSONL"),
     "settings": (["-m", "core.py.tools.manage_hooks"], "add|remove [--host claude|codex] [file]", "install or remove hooks in Claude settings or Codex hooks.json"),
-    "router_opt": (["-m", "core.py.tools.router_opt"], "sample|label|review|tune|optimize|test|apply", "tune router floors and descriptions from labeled prompts"),
+    "router_opt": (["-m", "core.py.tools.router_opt"], "sample|label|review|tune|optimize|test|apply|audit","tune router floors and descriptions from labeled prompts"),
 }
 
 

@@ -1,8 +1,9 @@
 """Command line for the skill router optimizer.
 
-    python -m core.py.tools.router_opt sample|label claude|label user|review|tune|optimize|test|apply
+    python -m core.py.tools.router_opt sample|label claude|label user|review|tune|optimize|test|apply|audit
 """
 import argparse
+import json
 import os
 import sys
 
@@ -12,6 +13,8 @@ from hooks.skill_router.picker import SkillPicker
 from ... import config, paths
 from ...env_load import load_env
 from ...training_log import skill_router_log
+from .approval import Approver
+from .audit import AuditLog, listing
 from .claude import ClaudeClient
 from .finish import apply_proposal, run_test
 from .labeling import Labels, label_user, label_with_claude, review
@@ -46,8 +49,17 @@ def _parser() -> argparse.ArgumentParser:
     for command in (optimize, test):
         command.add_argument("--max-calls", type=int, default=8000)
         command.add_argument("--fresh", action="store_true", help="ignore cached Jev answers")
+    for command in (label, optimize):
+        command.add_argument("--max-claude-calls", type=int, default=40)
     commands.add_parser("apply", help="write the proposal to config.json")
+    audit = commands.add_parser("audit", help="list the recorded Claude calls")
+    audit.add_argument("--show", type=int, metavar="N", help="print call N in full")
     return parser
+
+
+def _claude(store: OptStore, args, purpose: str) -> ClaudeClient:
+    return ClaudeClient(args.model, Approver(), AuditLog(store.claude_calls_path), purpose,
+                        max_calls=args.max_claude_calls)
 
 
 def _floors(per_skill: dict | None = None) -> Floors:
@@ -90,7 +102,7 @@ def cmd_label(store: OptStore, args):
     if args.who == "user":
         label_user(rows, labels, {n for n, _ in catalog})
         return
-    left = label_with_claude(rows, labels, catalog, ClaudeClient(args.model))
+    left = label_with_claude(rows, labels, catalog, _claude(store, args, "label"))
     print(f"Done, {left} rows left unlabeled. Next: router_opt review")
 
 
@@ -131,7 +143,7 @@ def cmd_optimize(store: OptStore, args):
         print(f"Jev calls, estimate: baseline up to {baseline}, worst case {worst}, cap {args.max_calls}.")
         return
     replayer = _replayer(store, args)
-    optimizer = Optimizer(replayer, ClaudeClient(args.model), labels,
+    optimizer = Optimizer(replayer, _claude(store, args, "optimize"), labels,
                           _floors(proposal["skill_min_confidence"]), catalog)
 
     def keep(overrides, rejected):
@@ -155,6 +167,18 @@ def cmd_test(store: OptStore, args):
 
 def cmd_apply(store: OptStore, args):
     apply_proposal(store, CONFIG_PATH)
+
+
+def cmd_audit(store: OptStore, args):
+    calls = AuditLog(store.claude_calls_path).calls()
+    if args.show is None:
+        print(listing(calls))
+        return
+    if not 0 < args.show <= len(calls):
+        raise OptError(f"No call {args.show}; {len(calls)} recorded.")
+    call = calls[args.show - 1]
+    print(json.dumps({k: v for k, v in call.items() if k != "prompt"}, indent=2, ensure_ascii=False))
+    print(f"\n--- prompt ---\n{call['prompt']}")
 
 
 def main(argv: list[str] | None = None, store: OptStore | None = None) -> int:
