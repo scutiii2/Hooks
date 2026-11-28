@@ -82,6 +82,59 @@ The decision log includes `session_id`. The PostToolUse hook records only the se
 
 With the followed hook installed and `followed.jsonl` present, a live `use` decision with no matching action after 90 seconds prints a red `ignored?` hint once. The question mark matters: Claude may legitimately answer directly for a short reply that needs conversation context, and a skill suggestion is a hint, not a command.
 
+## Router optimizer
+
+Tunes the skill router from your own logged prompts: per-skill confidence floors and the one-line descriptions the
+router sends to Jev. A change is kept only when the score on a separate selection set rises.
+
+```bat
+.venv\Scripts\python.exe -m core.py.tools.cli router_opt sample
+.venv\Scripts\python.exe -m core.py.tools.cli router_opt label claude
+.venv\Scripts\python.exe -m core.py.tools.cli router_opt review
+.venv\Scripts\python.exe -m core.py.tools.cli router_opt label user
+.venv\Scripts\python.exe -m core.py.tools.cli router_opt tune
+.venv\Scripts\python.exe -m core.py.tools.cli router_opt optimize --dry-run
+.venv\Scripts\python.exe -m core.py.tools.cli router_opt optimize
+.venv\Scripts\python.exe -m core.py.tools.cli router_opt test
+.venv\Scripts\python.exe -m core.py.tools.cli router_opt apply
+```
+
+- **Privacy:** sampled prompts go to Claude (labels and edits) and again to Jev (replay).
+- **Cost:** `optimize` and `test` make paid Jev calls (cap 8000 per run); `label claude` and `optimize` use your
+  Claude plan.
+- **Claude calls** run without asking, at most 40 per command (`--max-claude-calls`); each one is recorded (see
+  [Claude call audit](#claude-call-audit)).
+- **Score:** correct suggestion +1, wrong suggestion -2, none 0.
+- `test` is meant to run once. `tune` starts a new proposal from the live descriptions, so run it before `optimize`.
+- Only `apply` changes `hooks/skill_router/config.json`; it asks first and keeps a backup. To undo, copy the backup
+  from `.data/skill_router/opt/` back.
+
+## Claude call audit
+
+Every `claude` CLI call made by these hooks and by TokenEconomizer is recorded in
+`.data/core/claude_calls.jsonl`. Calls run without asking.
+
+| Source | Calls |
+|---|---|
+| `router_opt` | labeling and description edits |
+| `te_patch` | `claude plugin marketplace add/update/remove`, `plugin install/uninstall/update` |
+| `tokeneconomizer` | loop-guard judge and redirect, micro-skills proposer, `claude --help`, `toolprune refresh-catalog` and `measure` (through `claude-audit.patch`) |
+
+```bat
+.venv\Scripts\python.exe -m core.py.tools.cli claude_audit [--source tokeneconomizer] [--last 0]
+.venv\Scripts\python.exe -m core.py.tools.cli claude_audit --show 12
+```
+
+- Each call has a record written before it runs and one after: source, purpose, full command, folder, calling
+  process and parent session, full input and output, errors, exit code, duration, model, tokens, list-price estimate,
+  permission denials, endpoint host and whether an API key was set (never its value).
+- If the record cannot be written, the call does not run (the loop guard or a plugin install then does nothing).
+- The log holds prompts, code and command output in **plain text**, is never rotated and is part of the backup export.
+  The web Logs page shows it, with input and output hidden until you tick "show prompts".
+- Not recorded: Codex, other plugins' hooks, `claude` that you start yourself, and calls from before this log.
+- A TokenEconomizer update can stop the patch from fitting. A session then starts with a "NOT audited" warning and
+  `run.bat doctor` reports it; those plugin calls go unrecorded until the patch is updated.
+
 ## Codex
 
 The hooks also run under Codex. Claude Code stays the default; Codex gets its own install target:
@@ -115,7 +168,7 @@ run.bat update           # git pull --ff-only (from the menu it then restarts)
 .venv\Scripts\python.exe -m core.py.tools.report [--days N] [--split DATE] [--hook NAME] [--skills]   # per-hook runs, speed, outcomes, follow rate, before/after a date
 ```
 
-`run.bat web` opens `http://127.0.0.1:8765/` (`--port N` changes it). The page follows the moss console style (skill `moss-console-frontend`): a collapsible sidebar (Ctrl+B), a Light / Dark / System theme, and these pages:
+`run.bat web` opens `http://127.0.0.1:8765/` (`--port N` changes it). The page follows the grey console style (skill `grey-console-frontend`): a collapsible sidebar (Ctrl+B), a Light / Dark / System theme, and these pages:
 
 - **Overview**: 24-hour numbers (runs, skill follow rate, median time, failures), one card per hook with an OK / skipped / failed bar, and the command console (Ctrl+K filters it). The console offers the commands the CLI offers (`skill_router`, `skill_pick`, `te_patch`, `source_of_truth`, `calibrate`, `export`, `settings`), each with an arguments box and a Run button; the output shows under the card. A command stops after 120 seconds and gets no keyboard input. `web` (this server), `watch` (live terminal view) and `label` (interactive review) run from the terminal with the CLI.
 - **Backup**: export `.data/` and `.memory/` as one `hooks-backup-<time>.zip` in a folder (Browse button), or with a password as an encrypted `.hbk`. Import takes a backup file or a folder (newest backup in it; an older plain `data/` + `memory/` copy also works), overwrites same-named files and keeps the rest. With the `cryptography` package installed (`run.bat setup` offers it) the `.hbk` is AES-256-GCM with a scrypt key; without it, a stdlib-only format is used (scrypt key, HMAC-SHA256 counter-mode cipher, HMAC tag checked before decrypting), which is home-built. Both open on any device that has `cryptography`; a GCM file cannot be opened without it. Details in `core/py/tools/transfer.py`.
