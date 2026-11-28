@@ -1,7 +1,7 @@
 """Local web page. Home runs the CLI commands; Logs shows .data/<hook>/*.jsonl, refreshed live; Review labels the
 router optimizer's rows.
 
-    python -m core.py.tools.web [--port 8765]
+    python -m core.py.tools.web [--port 8765] [--page review]
 
 Listens on 127.0.0.1 only. Prompt text stays out of the responses unless the page asks for it (Review always does).
 Decision records get the same followed / pending / ignored? status as the terminal watcher.
@@ -241,7 +241,8 @@ def main(argv: list[str]) -> int:
         return 1
     url = f"http://127.0.0.1:{port}/"
     print(f"Hook logs at {url}  (Ctrl+C to stop)")
-    webbrowser.open(url)
+    page = argv[argv.index("--page") + 1] if "--page" in argv else ""
+    webbrowser.open(f"{url}#{page}" if page else url)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -1318,7 +1318,9 @@ addEventListener("keydown", (e) => {
 
 /* ---------- start ---------- */
 $("#serve-addr").textContent = location.host || "127.0.0.1";
-go(load("page"));
+/* `#review` (run.bat's menu) picks the first page once; a later reload goes back to the last page seen */
+go(location.hash.slice(1) || load("page"));
+if (location.hash) history.replaceState(null, "", location.pathname);
 loadOverview(); loadCommands(); scheduleLogs(); loadReport();
 loadFiles().catch(() => {});
 setTimeout(() => { if (!checksDone) runChecks(); }, 300);

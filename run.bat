@@ -15,26 +15,28 @@ echo   1  Web interface ^(opens http://127.0.0.1:8765/ in your browser^)
 echo   2  Token economizer patch ^(Claude or Codex^)
 echo   3  Set up this device ^(create .venv, install the hooks in Claude and Codex^)
 echo   4  Health check ^(is everything in place?^)
+echo   R  Review router labels ^(web interface, opens on the Review page^)
 echo   U  Update ^(git pull^)
 echo   Q  Quit
 echo.
-choice /c 1234UQ /n /m "What do you want to do? "
-if errorlevel 6 exit /b 0
+choice /c 1234RUQ /n /m "What do you want to do? "
+if errorlevel 7 exit /b 0
 rem after a pull this file may have changed: start a fresh copy (the whole block is already read, so this is safe)
-if errorlevel 5 (
+if errorlevel 6 (
   call "%~f0" update || ( pause & goto menu )
   pause
   call "%~f0"
   exit /b 0
 )
 rem each option runs in its own call, then the menu comes back
+if errorlevel 5 ( call "%~f0" web --page review & goto menu )
 if errorlevel 4 ( call "%~f0" doctor & pause & goto menu )
 if errorlevel 3 ( call "%~f0" setup & pause & goto menu )
 if errorlevel 2 ( call "%~f0" patch & goto menu )
 call "%~f0" web
 goto menu
 
-rem run.bat web [--port N] passes the options on to the web page.
+rem run.bat web [--port N] [--page NAME] passes the options on to the web page.
 :webargs
 set "WEBARGS="
 :webloop

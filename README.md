@@ -117,8 +117,8 @@ router sends to Jev. A change is kept only when the score on a separate selectio
 - `apply` writes `description_overrides` or `codex_description_overrides`; the confidence floors are shared by both.
 - **Labeling:** when more than one skill fits, type them comma separated (`1,2` or names), or tick several on the web
   page. Add a skill only if suggesting it alone would be right.
-- **In the browser:** the **Review** page (`run.bat web`) does the work of `review` and `label user` with the same
-  queue and label files, so you can switch between them.
+- **In the browser:** the **Review** page (`run.bat`, then `R`) does the work of `review` and `label user` with the
+  same queue and label files, so you can switch between them.
 - **Score:** correct suggestion (any accepted skill) +1, wrong suggestion -2, none 0.
 - `test` is meant to run once. `tune` starts a new proposal from the live descriptions, so run it before `optimize`.
 - Only `apply` changes `hooks/skill_router/config.json`; it asks first and keeps a backup. To undo, copy the backup
@@ -180,7 +180,8 @@ If `~/.codex/hooks.json` already has hooks from before the restructure (an entry
 ## Web interface
 
 ```bat
-run.bat web              # starts the web page and opens it in your browser
+run.bat                  # menu: 1 web page, R web page opened on Review, 2 patch, 3 setup, 4 health, U update
+run.bat web              # starts the web page and opens it in your browser (`--page review` opens Review)
 run.bat setup            # new device: health check, then offers to create .venv, install the hooks in Claude and Codex, install cryptography
 run.bat doctor           # health check: Python, .venv, node, cryptography, Claude and Codex CLIs, TokenEconomizer, hook files exist, hooks installed (`--fix` offers to install what is missing)
 run.bat update           # git pull --ff-only (from the menu it then restarts)
