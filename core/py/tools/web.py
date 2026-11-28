@@ -1,8 +1,9 @@
-"""Local web page. Home runs the CLI commands; Logs shows .data/<hook>/*.jsonl, refreshed live.
+"""Local web page. Home runs the CLI commands; Logs shows .data/<hook>/*.jsonl, refreshed live; Review labels the
+router optimizer's rows.
 
     python -m core.py.tools.web [--port 8765]
 
-Listens on 127.0.0.1 only. Prompt text stays out of the responses unless the page asks for it.
+Listens on 127.0.0.1 only. Prompt text stays out of the responses unless the page asks for it (Review always does).
 Decision records get the same followed / pending / ignored? status as the terminal watcher.
 """
 import json
@@ -20,6 +21,8 @@ from ..paths import DATA, ROOT
 from ..training_log import followed_log
 from . import report, skills_sync, transfer
 from .cli import COMMANDS, resolve as resolve_command
+from .router_opt import web_review
+from .router_opt.store import OptError
 from .watch_decisions import IGNORE_AFTER_SECONDS, codex_tracked_since, matching_decision, trackable
 
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web.html")
@@ -160,6 +163,16 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok() or self.headers.get("Content-Type") != "application/json":
             return self._json(403, {"error": "forbidden"})
         route = urlparse(self.path).path
+        if route == "/api/review":
+            try:
+                body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 65536)))
+                return self._json(200, web_review.save(str(body["host"]), str(body["mode"]), body["id"], body["skills"]))
+            except OptError as e:
+                return self._json(400, {"error": str(e)})
+            except (ValueError, KeyError, TypeError):
+                return self._json(400, {"error": "need {host, mode, id, skills}"})
+            except OSError as e:
+                return self._json(500, {"error": str(e)})
         if route in ("/api/export", "/api/import", "/api/pick-folder", "/api/skills"):
             try:
                 body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 65536)) or b"{}")
@@ -192,6 +205,11 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/":
             with open(PAGE, "rb") as f:
                 return self._send(200, f.read(), "text/html; charset=utf-8")
+        if url.path == "/api/review":
+            try:
+                return self._json(200, web_review.queue(query.get("host", [""])[0], query.get("mode", [""])[0]))
+            except OptError as e:
+                return self._json(400, {"error": str(e)})
         if url.path == "/api/commands":
             return self._json(200, list_commands())
         if url.path == "/api/logs":

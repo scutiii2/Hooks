@@ -154,36 +154,60 @@ def label_user(rows: list, labels: Labels, names: set, ask=input, out=print):
     out("Test set labeled.")
 
 
-def review(rows: list, labels: Labels, names: set, ask=input, out=print, seed: int = 0):
-    """Settle blind the agents' conflicts and the rows where Jev differs from them, then spot-check 10% of the
-    agreements."""
+def review_queue(rows: list, labels: Labels, names: set, seed: int = 0) -> list[dict]:
+    """Every row the user is asked to review, answered ones included, so the order never moves: the agents'
+    conflicts, then spot checks of 10% of the agreements (no options: blind), then rows where Jev differs.
+    Items are {"row", "kind": "conflict"|"spot"|"gap", "options"}."""
     model, offered = labels.agent(), labels.offered()
-    pool = [r for r in rows if r["split"] != "test" and r["id"] in offered]
-    rng = random.Random(seed)
-    done = labels.by("user")
-    for row in pool:
-        if row["id"] in done:
+    conflicts, gaps, agreed = [], [], []
+    for row in rows:
+        row_id = row["id"]
+        if row["split"] == "test" or row_id not in offered:
             continue
-        shared = model.get(row["id"])  # None: the agents share no skill
+        shared = model.get(row_id)  # None: the agents share no skill
         # A pick that is no longer in the catalog cannot be a label, so it is not offered.
         jev = {row["predicted"]} & (names | {"none"})
-        if shared is not None and jev <= accepted(shared):
-            continue
-        options = sorted(offered[row["id"]] | jev)
-        rng.shuffle(options)
-        shown = "".join(f"\n  {number}) {skill}" for number, skill in enumerate(options, 1))
-        out(f"\n{row['text']}{shown}")
-        labels.add(row["id"], ask_skill(names, ask, out, tuple(options)), "user", "review")
-    agreed = [r for r in pool if r["id"] in model and r["predicted"] in accepted(model[r["id"]])]
-    # A separate seeded generator picks the same spot checks on every rerun.
-    for row in random.Random(seed).sample(agreed, math.ceil(len(agreed) * SPOT_SHARE)):
+        if shared is not None:
+            if row["predicted"] in accepted(shared):
+                agreed.append(row)
+                continue
+            if not jev:
+                continue
+        options = sorted(offered[row_id] | jev)
+        random.Random(f"{seed}:{row_id}").shuffle(options)
+        found, kind = (conflicts, "conflict") if shared is None else (gaps, "gap")
+        found.append({"row": row, "kind": kind, "options": options})
+    # A seeded generator picks the same spot checks on every rerun.
+    spots = [{"row": row, "kind": "spot", "options": []}
+             for row in random.Random(seed).sample(agreed, math.ceil(len(agreed) * SPOT_SHARE))]
+    return conflicts + spots + gaps
+
+
+def spot_changes(labels: Labels) -> tuple[int, int]:
+    """How many answered spot checks changed the agents' label, and how many were answered."""
+    model = labels.agent()
+    spots = {r["id"]: r["skill"] for r in labels.records() if r["via"] == "spot" and r["id"] in model}
+    return sum(not accepted(model[row_id]) <= accepted(skill) for row_id, skill in spots.items()), len(spots)
+
+
+def via_of(kind: str) -> str:
+    """How an answer to a queue item is recorded."""
+    return "spot" if kind == "spot" else "review"
+
+
+def review(rows: list, labels: Labels, names: set, ask=input, out=print, seed: int = 0):
+    """Walk the review queue blind in the terminal."""
+    done = labels.by("user")
+    for item in review_queue(rows, labels, names, seed):
+        row, options = item["row"], item["options"]
         if row["id"] in done:
             continue
-        out(f"\n[spot check] {row['text']}")
-        labels.add(row["id"], ask_skill(names, ask, out), "user", "spot")
-    spots = {r["id"]: r["skill"] for r in labels.records() if r["via"] == "spot" and r["id"] in model}
-    if spots:
-        changed = sum(not accepted(model[row_id]) <= accepted(skill) for row_id, skill in spots.items())
-        out(f"\nSpot checks changed {changed} of {len(spots)} labels.")
-        if changed / len(spots) > SPOT_SHARE:
+        shown = "".join(f"\n  {number}) {skill}" for number, skill in enumerate(options, 1))
+        tag = "[spot check] " if item["kind"] == "spot" else ""
+        out(f"\n{tag}{row['text']}{shown}")
+        labels.add(row["id"], ask_skill(names, ask, out, tuple(options)), "user", via_of(item["kind"]))
+    changed, total = spot_changes(labels)
+    if total:
+        out(f"\nSpot checks changed {changed} of {total} labels.")
+        if changed / total > SPOT_SHARE:
             out("WARNING: more than 10% changed, so the agent labels are weak.")

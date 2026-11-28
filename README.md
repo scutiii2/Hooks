@@ -115,8 +115,10 @@ router sends to Jev. A change is kept only when the score on a separate selectio
   [Claude and Codex call audit](#claude-and-codex-call-audit)). Codex runs read-only, without tools, hooks, user
   config or saved session, and an answer is refused if it used a tool.
 - `apply` writes `description_overrides` or `codex_description_overrides`; the confidence floors are shared by both.
-- **Labeling:** when more than one skill fits, type them comma separated (`1,2` or names). Add a skill only if
-  suggesting it alone would be right.
+- **Labeling:** when more than one skill fits, type them comma separated (`1,2` or names), or tick several on the web
+  page. Add a skill only if suggesting it alone would be right.
+- **In the browser:** the **Review** page (`run.bat web`) does the work of `review` and `label user` with the same
+  queue and label files, so you can switch between them.
 - **Score:** correct suggestion (any accepted skill) +1, wrong suggestion -2, none 0.
 - `test` is meant to run once. `tune` starts a new proposal from the live descriptions, so run it before `optimize`.
 - Only `apply` changes `hooks/skill_router/config.json`; it asks first and keeps a backup. To undo, copy the backup
@@ -188,6 +190,7 @@ run.bat update           # git pull --ff-only (from the menu it then restarts)
 `run.bat web` opens `http://127.0.0.1:8765/` (`--port N` changes it). The page follows the grey console style (skill `grey-console-frontend`): a collapsible sidebar (Ctrl+B), a Light / Dark / System theme, and these pages:
 
 - **Overview**: 24-hour numbers (runs, skill follow rate, median time, failures), one card per hook with an OK / skipped / failed bar, and the command console (Ctrl+K filters it). The console offers the commands the CLI offers (`skill_router`, `skill_pick`, `te_patch`, `source_of_truth`, `calibrate`, `export`, `settings`), each with an arguments box and a Run button; the output shows under the card. A command stops after 120 seconds and gets no keyboard input. `web` (this server), `watch` (live terminal view) and `label` (interactive review) run from the terminal with the CLI.
+- **Review** (`core/py/tools/router_opt/web_review.py`): labels the router optimizer's rows, for Claude or Codex. The Review set asks about the agents' disagreements first, then spot checks, then rows where Jev differs (optional: unanswered ones keep the agents' label). The Test set shows the prompt only. Options show each skill's description and never say who picked them; search adds any other skill; keys `1`-`9`, `N`, `Enter`, `S` and `P` work. It shows logged prompts as soon as you open it.
 - **Backup**: export `.data/` and `.memory/` as one `hooks-backup-<time>.zip` in a folder (Browse button), or with a password as an encrypted `.hbk`. Import takes a backup file or a folder (newest backup in it; an older plain `data/` + `memory/` copy also works), overwrites same-named files and keeps the rest. With the `cryptography` package installed (`run.bat setup` offers it) the `.hbk` is AES-256-GCM with a scrypt key; without it, a stdlib-only format is used (scrypt key, HMAC-SHA256 counter-mode cipher, HMAC tag checked before decrypting), which is home-built. Both open on any device that has `cryptography`; a GCM file cannot be opened without it. Details in `core/py/tools/transfer.py`.
 - **Health**: the `doctor` check (with a Fix button for what is missing) and the `report` of runs, speed and follow rate, without opening a terminal.
 - **Skills & plugins** (`core/py/tools/skills_sync.py`): lists the global skills (real folders in the workspace `.agents/skills`, linked from `~/.claude/skills` and `~/.codex/skills`) and the plugins of both tools. Actions, each with a plan you confirm first:
@@ -199,7 +202,7 @@ run.bat update           # git pull --ff-only (from the menu it then restarts)
   - A running Claude Code or Codex keeps a deleted plugin loaded until restart.
 - **Logs**: one tab per log under `.data/` (`runs.jsonl`, `decisions.jsonl`, `failures.jsonl`, `followed.jsonl`), newest row first, refreshed every 2 seconds, with a text filter. Each tab shows how long ago its log was last written (hover for the time; a `runs` log idle for 3+ days is flagged: is the hook still installed?). Decision rows get the watcher's `followed` / `pending` / `ignored?` status. Prompt text is hidden until you tick "show prompts".
 
-The server listens on 127.0.0.1 only and rejects other Host headers. Running a command needs a POST with `Content-Type: application/json`, which other websites cannot send without a CORS preflight this server never grants. Home can change things (`settings add`, `te_patch apply`, `skill_router on`), exactly like the CLI; the logs are read-only.
+The server listens on 127.0.0.1 only and rejects other Host headers. Running a command needs a POST with `Content-Type: application/json`, which other websites cannot send without a CORS preflight this server never grants. Home can change things (`settings add`, `te_patch apply`, `skill_router on`), exactly like the CLI; Review appends your labels; the logs are read-only.
 
 ## Project layout
 

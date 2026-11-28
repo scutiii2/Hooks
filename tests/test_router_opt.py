@@ -2,6 +2,9 @@
 import json
 import os
 import subprocess
+import threading
+import urllib.error
+import urllib.request
 
 import pytest
 
@@ -79,6 +82,8 @@ from core.py.claude_audit import AuditLog
 from core.py.tools.router_opt.claude import CallBlocked, ClaudeClient
 from core.py.tools.router_opt.codex import CodexClient
 from core.py.tools.router_opt.labeling import Labels, ask_skill, label_user, label_with_agent, review
+from core.py.tools import web
+from core.py.tools.router_opt import web_review
 from core.py.tools.router_opt.store import OptError, OptStore
 
 
@@ -385,6 +390,62 @@ def test_two_agents_share_a_label_or_leave_a_conflict_for_review(tmp_path):
     assert len(asked) == 3 and "3) " in asked[0] and "retired" not in asked[1] and "c" in asked[2].split(") ", 1)[1]
     assert labels.conflicts() == set() and labels.current() == {1: "none", 2: "none", 3: "none", 4: "none"}
     assert any("[spot check]" in text for text in shown)  # row 1, where all three agree, answered "none" too
+
+
+def test_web_review_is_blind_ordered_and_saves_checked_answers(tmp_path, monkeypatch):
+    store = _store(tmp_path)
+    names = [(n, f"does {n}") for n in "abc"]
+    rows = [_sample_row(1, predicted="c"), _sample_row(2, predicted="a"), _sample_row(3, predicted="a"),
+            _sample_row(4, "test", predicted="secretpick")]
+    store.write_sample(rows, names)
+    labels = Labels(store.labels)
+    for name, picks in {"claude": ["a", "a", "none"], "codex": ["a", "a", "b"]}.items():
+        for row_id, skill in enumerate(picks, 1):
+            labels.add(row_id, skill, name, "batch")
+    monkeypatch.setattr(web_review, "OptStore", lambda host: store)
+    first = web_review.queue("claude", "review")
+    assert [(i["id"], i["kind"]) for i in first["items"]] == [(3, "conflict"), (2, "spot"), (1, "gap")]
+    assert first["items"][0]["options"] and "none" not in first["items"][0]["options"]
+    assert first["items"][1]["options"] == [] and sorted(first["items"][2]["options"]) == ["a", "c"]
+    assert first["skills"]["a"] == "does a" and "predicted" not in json.dumps(first)
+    test = web_review.queue("claude", "test")
+    assert [i["id"] for i in test["items"]] == [4] and "secretpick" not in json.dumps(test)
+    for host, mode, row_id, skills in [("claude", "review", 3, []), ("claude", "review", 3, ["zz"]),
+                                       ("claude", "review", 3, ["a", "none"]), ("claude", "review", 3, "a"),
+                                       ("claude", "review", 4, ["a"]), ("nope", "review", 3, ["a"])]:
+        with pytest.raises(OptError):
+            web_review.save(host, mode, row_id, skills)
+    assert labels.by("user") == {}
+    assert web_review.save("claude", "review", 3, ["b", "a", "b"])["answer"] == ["b", "a"]
+    spot = web_review.save("claude", "review", 2, ["b"])["spot"]
+    assert spot == {"changed": 1, "total": 1, "weak": True}
+    web_review.save("claude", "test", 4, ["none"])
+    assert [(r["id"], r["via"]) for r in labels.records() if r["labeler"] == "user"] == \
+        [(3, "review"), (2, "spot"), (4, "test")]
+    again = web_review.queue("claude", "review")  # answered rows stay in place, with the answer
+    assert [i["id"] for i in again["items"]] == [3, 2, 1] and again["items"][0]["answer"] == ["b", "a"]
+    server = web.ThreadingHTTPServer(("127.0.0.1", 0), web.Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/api/review"
+
+    def call(query="", body=None, headers=None):
+        data = None if body is None else json.dumps(body).encode()
+        request = urllib.request.Request(url + query, data, headers or {"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request) as reply:
+                return reply.status, json.loads(reply.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    try:
+        assert call("?host=claude&mode=test")[1]["items"][0]["answer"] == "none"
+        assert call("?host=claude&mode=other")[0] == 400
+        good = {"host": "claude", "mode": "review", "id": 1, "skills": ["c"]}
+        assert call(body=good, headers={"Content-Type": "text/plain"})[0] == 403
+        assert call(body={"host": "claude"})[0] == 400
+        assert call(body=good)[1]["answer"] == "c" and labels.by("user")[1] == "c"
+    finally:
+        server.shutdown()
 
 
 def _codex(tmp_path, runs, events, environ=None, **kwargs):

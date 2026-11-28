@@ -186,6 +186,17 @@ Added 2026-11-28. It replaces the single labeling agent in sections 2 and 3.
   skills either agent picked plus Jev's pick, in random order. Then it spot-checks 10% of the rows where all agree.
 - Jev gets no vote, and the test set is still labeled by the user only.
 
+## Web review
+
+Added 2026-11-28. It replaces "a web UI page" under "Out of scope".
+
+- The local web page gets a **Review** page: `GET` and `POST /api/review` (`web_review.py`), with host and set
+  (review or test) switches. It uses the same queue (`review_queue`) and label files as the terminal commands.
+- Queue order, also in the terminal: conflicts, spot checks, then rows where Jev differs. Answered rows stay in place.
+- Blind: no response says who picked an option; spot checks and test rows get no options; the prediction is never sent.
+- The server takes only the choice from the page. The row must be in the queue, and every skill in the catalog or
+  `none` alone. The usual local-only host and JSON content type checks apply.
+
 ## Errors
 
 - A missing step (no sample, no labels, no key) ends with one line that names the command to run.
