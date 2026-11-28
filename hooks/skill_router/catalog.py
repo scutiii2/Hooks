@@ -8,6 +8,8 @@ import glob
 import json
 import os
 
+from core.py import config
+
 from .builtins import BUILTINS
 
 HOME = os.path.join(os.path.expanduser("~"), ".claude")
@@ -75,6 +77,11 @@ def _skills_up_the_tree(subpath: str) -> dict[str, str]:
         folder = parent
 
 
+def with_overrides(skills: dict[str, str], overrides: dict[str, str]) -> dict[str, str]:
+    """Replace descriptions in place (order stays); an override for an unknown skill is ignored."""
+    return {name: overrides.get(name, description) for name, description in skills.items()}
+
+
 def load_skills(host: str = "claude") -> list[tuple[str, str]]:
     """The catalog for Claude Code (default) or Codex. Codex has no built-ins to list; it reads
     `.agents/skills` (project and ~/.agents) and the skills of its installed plugins."""
@@ -89,7 +96,7 @@ def load_skills(host: str = "claude") -> list[tuple[str, str]]:
     for name, path in installed_plugins().items():
         found.update(skills_in(os.path.join(path, "skills"), f"{name}:"))
     found.update(_skills_up_the_tree(os.path.join(".claude", "skills")))
-    return list(found.items())
+    return list(with_overrides(found, config.get_description_overrides()).items())
 
 
 SKILLS = load_skills()

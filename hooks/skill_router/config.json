@@ -13,5 +13,6 @@
     "superpowers:finishing-a-development-branch": 85,
     "anthropic-skills:docs": 85,
     "caveman:caveman-explore": 85
-  }
+  },
+  "description_overrides": {}
 }

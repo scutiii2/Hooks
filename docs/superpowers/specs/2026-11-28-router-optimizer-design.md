@@ -76,8 +76,8 @@ The labels stay apart from `.memory/core/labeled.jsonl`, so `export` never mixes
 
 ## 3. `review`
 
-- For each train or selection row where Claude and Jev differ, show the prompt and both answers in random order,
-  without names. The user picks 1 or 2, types another skill, or types `none`. The answer is stored with
+- For each train or selection row where Claude and Jev differ (and Jev's pick is still in the catalog), show the
+  prompt and both answers in random order, without names. The user picks 1 or 2, types another skill, or types `none`. The answer is stored with
   `labeler: user` and wins over the Claude label.
 - Then spot-check 10% of the agreements, with the same blind input as `label user`.
 - Report the share of spot checks that changed the label. Above 10%, warn that the Claude labels are weak.

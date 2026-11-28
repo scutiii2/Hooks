@@ -26,7 +26,7 @@ PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web.html")
 NAME = re.compile(r"[\w-]+")
 CHUNK = 512 * 1024  # a poll reads only this much from the end of a log
 MAX_ROWS = 500
-NOT_HERE = {"web", "watch", "label"}  # this server, a live terminal view, an interactive review
+NOT_HERE = {"web", "watch", "label", "router_opt"}  # this server, a live terminal view, interactive or long runs
 RUN_TIMEOUT = 120
 HOSTS = ("127.0.0.1", "localhost")  # refuse other Host headers: a rebinding page must not read the logs
 

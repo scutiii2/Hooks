@@ -36,10 +36,11 @@ class SkillPicker:
     changes. Pass explicit values to override.
     """
 
-    def __init__(self, skills=None, batch_size=None, threshold=None):
+    def __init__(self, skills=None, batch_size=None, threshold=None, ask=None):
         self.skills = _without_bare_twins(skills if skills is not None else SKILLS)
         self.batch_size = batch_size
         self.threshold = threshold
+        self.ask = ask  # None: the live classifier; replay passes a cached one
 
     def _resolved_batch_size(self) -> int:
         return self.batch_size if self.batch_size is not None \
@@ -55,16 +56,17 @@ class SkillPicker:
         Raises ClassifierError on failure (caller should fall back
         to normal skill matching, never block on this).
         """
+        ask = self.ask or _provider.pick_skill
         batch_size = self._resolved_batch_size()
 
         if len(self.skills) <= batch_size:
-            return _provider.pick_skill(request, self.skills, timeout=timeout)
+            return ask(request, self.skills, timeout=timeout)
 
         batches = self._batches(batch_size)
         # Batches are independent, so run them side by side; map() keeps batch order and re-raises
         # the first ClassifierError.
         with ThreadPoolExecutor(max_workers=len(batches)) as pool:
-            results = list(pool.map(lambda b: _provider.pick_skill(request, b, timeout=timeout), batches))
+            results = list(pool.map(lambda b: ask(request, b, timeout=timeout), batches))
 
         winners = []
         for batch, result in zip(batches, results):
@@ -76,7 +78,7 @@ class SkillPicker:
             return {"skill": "none", "confidence": 0,
                      "provider": _provider.NAME}
 
-        return _provider.pick_skill(request, winners, timeout=timeout)
+        return ask(request, winners, timeout=timeout)
 
     def choose(self, request: str, timeout: float = 5.0) -> dict:
         """pick() + threshold logic.
