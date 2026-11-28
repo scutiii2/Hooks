@@ -3,7 +3,7 @@
     python -m core.py.tools.router_opt sample|label claude|codex|user|review|tune|optimize|test|apply
 
 Every command takes --host claude|codex: whose logged prompts and skill catalog are tuned (default claude).
-`label claude|codex` and `optimize --agent` choose the CLI that labels and proposes edits.
+Run both `label claude` and `label codex` on each host; `optimize --agent` chooses the CLI that proposes edits.
 """
 import argparse
 import os
@@ -101,7 +101,8 @@ def cmd_sample(store: OptStore, args):
         raise OptError("No eligible rows in the decision log.")
     store.write_sample(rows, skills)
     counts = ", ".join(f"{name} {len(_split(rows, name))}" for name in ("train", "selection", "test"))
-    print(f"Sampled {counts}. Catalog: {len(skills)} skills. Next: router_opt label {args.host} --host {args.host}")
+    print(f"Sampled {counts}. Catalog: {len(skills)} skills. Next: router_opt label claude and router_opt label "
+          f"codex, both with --host {args.host}")
 
 
 def cmd_label(store: OptStore, args):
@@ -110,7 +111,9 @@ def cmd_label(store: OptStore, args):
         label_user(rows, labels, {n for n, _ in catalog})
         return
     left = label_with_agent(rows, labels, catalog, _agent(args.who, args, "label"))
-    print(f"Done, {left} rows left unlabeled. Next: router_opt review --host {args.host}")
+    disputed = labels.conflicts()
+    print(f"Done, {left} rows left unlabeled, {sum(r['id'] in disputed for r in rows)} conflicts to settle. After "
+          f"both agents labeled: router_opt review --host {args.host}")
 
 
 def cmd_review(store: OptStore, args):
@@ -118,7 +121,11 @@ def cmd_review(store: OptStore, args):
 
 
 def cmd_tune(store: OptStore, args):
-    rows, labels = store.sample(), Labels(store.labels).current()
+    rows, log = store.sample(), Labels(store.labels)
+    labels, disputed = log.current(), log.conflicts()
+    open_conflicts = sum(r["id"] in disputed for r in rows)
+    if open_conflicts:
+        print(f"{open_conflicts} conflict rows have no answer and are left out. Settle them: router_opt review")
     known = {n for n, _ in store.catalog()} | {"none"}
     usable = [r for r in rows if r["predicted"] in known]
     train, selection = (outcomes(_split(usable, name), labels) for name in ("train", "selection"))

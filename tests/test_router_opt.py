@@ -366,6 +366,27 @@ def test_claude_may_label_several_skills_and_review_offers_them(tmp_path):
     assert any("[spot check]" in s for s in shown) and any("changed 1 of 1" in s for s in shown)
 
 
+def test_two_agents_share_a_label_or_leave_a_conflict_for_review(tmp_path):
+    labels = Labels(_store(tmp_path).labels)
+    names = {"a", "b", "c"}
+    catalog_list = [(n, "x") for n in sorted(names)]
+    rows = [_sample_row(1, predicted="a"), _sample_row(2, predicted="c"), _sample_row(3, predicted="retired"),
+            _sample_row(4, predicted="c")]
+    picks = {"claude": [["a", "b"], ["a"], ["none"], ["a"]], "codex": [["a"], ["b"], ["a"], ["a"]]}
+    for name, answers in picks.items():
+        agent = _Claude({"labels": [{"index": i, "skills": s} for i, s in enumerate(answers)]})
+        agent.name = name  # the second agent labels rows the first one already labeled
+        assert label_with_agent(rows, labels, catalog_list, agent, out=lambda _: None) == 0
+    assert labels.current() == {1: "a", 4: "a"} and labels.conflicts() == {2, 3}
+    shown = []
+    review(rows, labels, names, lambda _: "none", shown.append)
+    asked = [text for text in shown if "1) " in text]
+    # Two conflicts (the retired Jev pick is not offered) and row 4, where Jev differs from both agents.
+    assert len(asked) == 3 and "3) " in asked[0] and "retired" not in asked[1] and "c" in asked[2].split(") ", 1)[1]
+    assert labels.conflicts() == set() and labels.current() == {1: "none", 2: "none", 3: "none", 4: "none"}
+    assert any("[spot check]" in text for text in shown)  # row 1, where all three agree, answered "none" too
+
+
 def _codex(tmp_path, runs, events, environ=None, **kwargs):
     def runner(command, **options):
         with open(command[command.index("--output-schema") + 1], encoding="utf-8") as f:

@@ -1,4 +1,5 @@
-"""Gold labels: an agent (Claude or Codex) labels blind, the user settles disagreements and labels the test set."""
+"""Gold labels: Claude and Codex label blind, the user settles their conflicts and Jev's gaps and labels the test
+set."""
 import json
 import math
 import random
@@ -28,7 +29,7 @@ INSTRUCTIONS = (
 
 
 class Labels:
-    """Append-only; the latest record per (row, labeler) wins, and the user wins over the agent."""
+    """Append-only; the latest record per (row, labeler) wins, and the user wins over the agents."""
 
     def __init__(self, log):
         self.log = log
@@ -39,12 +40,29 @@ class Labels:
     def by(self, labeler: str) -> dict:
         return {r["id"]: r["skill"] for r in self.records() if r["labeler"] == labeler}
 
+    def _agent_picks(self) -> dict:
+        """Row id -> {agent: the skills it accepts}."""
+        found = {}
+        for r in self.records():
+            if r["labeler"] != "user":
+                found.setdefault(r["id"], {})[r["labeler"]] = accepted(r["skill"])
+        return found
+
+    def offered(self) -> dict:
+        """Row id -> every skill any agent picked."""
+        return {row_id: set().union(*picks.values()) for row_id, picks in self._agent_picks().items()}
+
     def agent(self) -> dict:
-        """Labels given by an agent; a later one wins."""
-        return {r["id"]: r["skill"] for r in self.records() if r["labeler"] != "user"}
+        """The skills all agents of a row accept. A row where they share none is a conflict and is left out."""
+        shared = {row_id: sorted(set.intersection(*picks.values())) for row_id, picks in self._agent_picks().items()}
+        return {row_id: skills[0] if len(skills) == 1 else skills for row_id, skills in shared.items() if skills}
 
     def current(self) -> dict:
         return {**self.agent(), **self.by("user")}
+
+    def conflicts(self) -> set:
+        """Rows the agents dispute and the user has not settled."""
+        return set(self._agent_picks()) - set(self.current())
 
     def add(self, row_id, skill: str | list, labeler: str, via: str):
         self.log.append({"id": row_id, "skill": skill, "labeler": labeler, "via": via})
@@ -71,9 +89,9 @@ def _label_once(chunk: list, labels: Labels, catalog: list, client) -> list:
 
 
 def label_with_agent(rows: list, labels: Labels, catalog: list, client, batch: int = 10, out=print) -> int:
-    """Label train and selection rows that have no label. Returns how many stay unlabeled."""
-    known = labels.current()
-    todo = [r for r in rows if r["split"] != "test" and r["id"] not in known]
+    """Label train and selection rows this agent has not labeled. Returns how many it leaves unlabeled."""
+    done = labels.by(client.name)
+    todo = [r for r in rows if r["split"] != "test" and r["id"] not in done]
     # Privacy rules may be newer than the sample, so they are applied again before anything is sent.
     sendable = [r for r in todo if not is_private(r["text"])]
     left = len(todo) - len(sendable)
@@ -137,33 +155,35 @@ def label_user(rows: list, labels: Labels, names: set, ask=input, out=print):
 
 
 def review(rows: list, labels: Labels, names: set, ask=input, out=print, seed: int = 0):
-    """Settle agent/Jev disagreements blind, then spot-check 10% of the agreements."""
-    model = labels.agent()
-    pool = [r for r in rows if r["split"] != "test" and r["id"] in model]
+    """Settle blind the agents' conflicts and the rows where Jev differs from them, then spot-check 10% of the
+    agreements."""
+    model, offered = labels.agent(), labels.offered()
+    pool = [r for r in rows if r["split"] != "test" and r["id"] in offered]
     rng = random.Random(seed)
     done = labels.by("user")
     for row in pool:
-        # A pick that is no longer in the catalog cannot be a label, so the agent's label stands.
-        if row["id"] in done or row["predicted"] not in names | {"none"}:
+        if row["id"] in done:
             continue
-        picked = accepted(model[row["id"]])
-        if row["predicted"] in picked:
+        shared = model.get(row["id"])  # None: the agents share no skill
+        # A pick that is no longer in the catalog cannot be a label, so it is not offered.
+        jev = {row["predicted"]} & (names | {"none"})
+        if shared is not None and jev <= accepted(shared):
             continue
-        options = [*sorted(picked), row["predicted"]]
+        options = sorted(offered[row["id"]] | jev)
         rng.shuffle(options)
         shown = "".join(f"\n  {number}) {skill}" for number, skill in enumerate(options, 1))
         out(f"\n{row['text']}{shown}")
         labels.add(row["id"], ask_skill(names, ask, out, tuple(options)), "user", "review")
-    agreed = [r for r in pool if r["predicted"] in accepted(model[r["id"]])]
+    agreed = [r for r in pool if r["id"] in model and r["predicted"] in accepted(model[r["id"]])]
     # A separate seeded generator picks the same spot checks on every rerun.
     for row in random.Random(seed).sample(agreed, math.ceil(len(agreed) * SPOT_SHARE)):
         if row["id"] in done:
             continue
         out(f"\n[spot check] {row['text']}")
         labels.add(row["id"], ask_skill(names, ask, out), "user", "spot")
-    spots = {r["id"]: r["skill"] for r in labels.records() if r["via"] == "spot"}
+    spots = {r["id"]: r["skill"] for r in labels.records() if r["via"] == "spot" and r["id"] in model}
     if spots:
-        changed = sum(not accepted(model.get(row_id, "none")) <= accepted(skill) for row_id, skill in spots.items())
+        changed = sum(not accepted(model[row_id]) <= accepted(skill) for row_id, skill in spots.items())
         out(f"\nSpot checks changed {changed} of {len(spots)} labels.")
         if changed / len(spots) > SPOT_SHARE:
-            out("WARNING: more than 10% changed, so the agent's labels are weak.")
+            out("WARNING: more than 10% changed, so the agent labels are weak.")

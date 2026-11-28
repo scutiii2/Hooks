@@ -90,6 +90,7 @@ router sends to Jev. A change is kept only when the score on a separate selectio
 ```bat
 .venv\Scripts\python.exe -m core.py.tools.cli router_opt sample
 .venv\Scripts\python.exe -m core.py.tools.cli router_opt label claude
+.venv\Scripts\python.exe -m core.py.tools.cli router_opt label codex
 .venv\Scripts\python.exe -m core.py.tools.cli router_opt review
 .venv\Scripts\python.exe -m core.py.tools.cli router_opt label user
 .venv\Scripts\python.exe -m core.py.tools.cli router_opt tune
@@ -100,9 +101,14 @@ router sends to Jev. A change is kept only when the score on a separate selectio
 ```
 
 - **Claude and Codex:** the commands above tune Claude. Add `--host codex` to each one to tune the router for Codex
-  (its logged prompts and skill catalog, with separate sample, labels and proposal). `label codex` labels with the
-  Codex CLI; `optimize --agent claude|codex` picks who proposes edits (default: the host).
-- **Privacy:** sampled prompts go to Claude or OpenAI (labels and edits) and again to Jev (replay).
+  (its logged prompts and skill catalog, with separate sample, labels and proposal). `optimize --agent claude|codex`
+  picks who proposes edits (default: the host).
+- **Two labelers:** run both `label claude` and `label codex` on each host. Each labels blind. A row's label is the
+  skills both accept; rows where they share none are conflicts and stay out of the scores until you answer them.
+  `review` asks about conflicts and about rows where Jev differs from the shared label, then spot-checks 10% of the
+  rest. A row only one agent labeled uses that label.
+- **Privacy:** each host's sampled prompts go to both Claude and OpenAI (labels), to the chosen agent (edits) and
+  again to Jev (replay).
 - **Cost:** `optimize` and `test` make paid Jev calls (cap 8000 per run); labels and edits use your Claude or
   ChatGPT plan.
 - **Agent calls** run without asking, at most 40 per command (`--max-agent-calls`); each one is recorded (see

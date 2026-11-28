@@ -174,6 +174,18 @@ labeling or editing agent now means the chosen agent.
   `skill_min_confidence` stays one map for both hosts, and `apply` says so when it changes.
 - The Codex sample can be smaller than 200 / 100 / 60 when the log holds fewer eligible Codex rows.
 
+## Two labelers
+
+Added 2026-11-28. It replaces the single labeling agent in sections 2 and 3.
+
+- `label claude` and `label codex` both run on each host. Each skips only the rows it labeled itself, and neither
+  sees the other's answer or Jev's pick. So a host's prompts reach both Anthropic and OpenAI.
+- A row's agent label is the set of skills both accept. No shared skill (also `none` against a skill) is a conflict:
+  the row has no label until the user answers it. A row only one agent labeled uses that label.
+- `review` asks about every conflict and every row where Jev's pick is outside the shared label. The options are all
+  skills either agent picked plus Jev's pick, in random order. Then it spot-checks 10% of the rows where all agree.
+- Jev gets no vote, and the test set is still labeled by the user only.
+
 ## Errors
 
 - A missing step (no sample, no labels, no key) ends with one line that names the command to run.
