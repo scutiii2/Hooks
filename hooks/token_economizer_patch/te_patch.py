@@ -34,6 +34,9 @@ HERE = Path(__file__).resolve().parent
 LOCK = HERE / ".ensure.lock"
 LAST_NOTE = HERE.parents[1] / ".data" / "token_economizer_patch" / "last_note.txt"  # a note shows once, not every session
 KEY = "tokeneconomizer@tokeneconomizer"
+AUDIT_MODULE = HERE.parents[1] / "core" / "py" / "claude_audit.py"
+# the patched plugin reads this file to find AUDIT_MODULE
+AUDIT_POINTER = Path.home() / ".tokeneconomizer" / "claude_audit_path"
 SOURCE = "microsoft/TokenEconomizer"
 CLAUDE = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
 CODEX = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
@@ -66,7 +69,7 @@ def run(*cmd: str, cwd: Path | None = None, timeout: int = 300) -> bool:
         LAST_ERROR[0] = f"'{cmd[0]}' not found on PATH" + (f" (install it: te_patch.py install-cli {cmd[0]})" if cmd[0] in CLI_INSTALLERS else "")
         return False
     try:
-        done = subprocess.run([exe, *cmd[1:]], cwd=cwd, capture_output=True, timeout=timeout, creationflags=NO_WINDOW)
+        done = _execute(cmd, [exe, *cmd[1:]], cwd=cwd, capture_output=True, timeout=timeout, creationflags=NO_WINDOW)
     except (OSError, subprocess.SubprocessError) as e:
         LAST_ERROR[0] = f"{' '.join(cmd[:3])}: {type(e).__name__}: {e}"[:300]
         return False
@@ -76,6 +79,16 @@ def run(*cmd: str, cwd: Path | None = None, timeout: int = 300) -> bool:
     return done.returncode == 0
 
 
+def _execute(cmd: tuple, argv: list, **kwargs):
+    """subprocess.run; every `claude` call is recorded first, and does not run when it cannot be recorded."""
+    if cmd[0] != "claude":
+        return subprocess.run(argv, **kwargs)
+    if str(HERE.parents[1]) not in sys.path:  # this file runs by path
+        sys.path.insert(0, str(HERE.parents[1]))
+    from core.py import claude_audit
+    return claude_audit.run(argv, source="te_patch", purpose=" ".join(cmd[1:4]), **kwargs)
+
+
 def outcome(ok: bool) -> str:
     return "ok" if ok else "FAILED" + (f" ({LAST_ERROR[0]})" if LAST_ERROR[0] else "")
 
@@ -83,6 +96,7 @@ def outcome(ok: bool) -> str:
 class Host:
     """One agent CLI that can hold the plugin. Subclasses say where and how."""
     name = ""
+    audited = False
 
     def targets(self) -> list[tuple[Path, str]]:
         """[(dir to run git apply in, --directory prefix)] for each installed copy."""
@@ -132,6 +146,7 @@ class Host:
 
 class ClaudeHost(Host):
     name = "claude"
+    audited = True  # its plugin calls the `claude` CLI, so it also gets the audit patch
     settings = CLAUDE / "settings.json"
     registry = CLAUDE / "plugins" / "installed_plugins.json"
 
@@ -304,6 +319,46 @@ def remove(target: Path, prefix: str) -> str:
     return "not applied" if s == "missing" else s
 
 
+def audit_patches() -> list[Path]:
+    """The patches that make the plugin record its `claude` calls, newest first."""
+    return sorted(HERE.glob("claude-audit*.patch"), key=lambda p: p.stat().st_mtime, reverse=True)
+
+
+def audit_state(target: Path, prefix: str) -> tuple[str, Path | None]:
+    """(applied | missing | conflict, the patch that fits)."""
+    for p in audit_patches():
+        if _git_apply(target, prefix, p, "--reverse", "--check"):
+            return "applied", p
+    for p in audit_patches():
+        if _git_apply(target, prefix, p, "--check"):
+            return "missing", p
+    return "conflict", None
+
+
+def audit_apply(target: Path, prefix: str) -> str:
+    AUDIT_POINTER.parent.mkdir(parents=True, exist_ok=True)
+    AUDIT_POINTER.write_text(str(AUDIT_MODULE), encoding="utf-8")
+    s, p = audit_state(target, prefix)
+    return "applied now" if s == "missing" and _git_apply(target, prefix, p) else s
+
+
+def audit_remove(target: Path, prefix: str) -> str:
+    s, p = audit_state(target, prefix)
+    if s == "applied" and _git_apply(target, prefix, p, "--reverse"):
+        return "removed"
+    return "not applied" if s == "missing" else s
+
+
+def patch_all(h: Host, target: Path, prefix: str) -> str:
+    history = apply(target, prefix)
+    return f"{history}, audit {audit_apply(target, prefix)}" if h.audited else history
+
+
+def unpatch_all(h: Host, target: Path, prefix: str) -> str:
+    audit = f", audit {audit_remove(target, prefix)}" if h.audited else ""
+    return remove(target, prefix) + audit
+
+
 def ensure(hosts=HOSTS) -> list[str]:
     """Install missing plugins on enabled hosts, then patch every installed copy."""
     notes = []
@@ -316,6 +371,13 @@ def ensure(hosts=HOSTS) -> list[str]:
         if not h.installed():
             continue
         for t, prefix in h.targets():
+            if h.audited:
+                a = audit_apply(t, prefix)
+                if a == "applied now":
+                    notes.append(f"Claude-call audit patch applied to {h.name} ({t.name}).")
+                elif a != "applied":
+                    notes.append(f"WARNING: TokenEconomizer's Claude calls are NOT audited on {h.name} ({t.name}): "
+                                 f"audit patch {a}.")
             r = apply(t, prefix)
             if r == "applied now":
                 notes.append(f"History patch applied to {h.name} ({t.name}).")
@@ -403,6 +465,9 @@ def health() -> list[tuple[str, str, str]]:
             out.append(("warn", f"{h.name}: TokenEconomizer not installed (te_patch.py ensure {h.name})", "ensure"))
         else:
             out.append(("ok", f"{h.name}: TokenEconomizer installed" + ("" if h.enabled() else " (turned off)"), ""))
+            if h.audited and h.enabled() and any(audit_state(t, p)[0] != "applied" for t, p in h.targets()):
+                out.append(("warn", f"{h.name}: TokenEconomizer's Claude calls are not audited (te_patch.py ensure {h.name})",
+                            "ensure"))
     return out
 
 
@@ -458,12 +523,12 @@ def main(argv: list[str]) -> int:
     elif cmd == "apply":
         for h in chosen:
             for t, p in h.targets():
-                print(f"{h.name} {t}: {apply(t, p)}")
+                print(f"{h.name} {t}: {patch_all(h, t, p)}")
     elif cmd in ("on", "off"):
         for h in chosen:
             h.set_enabled(cmd == "on")
             for t, p in h.targets():
-                print(f"{h.name} {t}: {apply(t, p) if cmd == 'on' else remove(t, p)}")
+                print(f"{h.name} {t}: {patch_all(h, t, p) if cmd == 'on' else unpatch_all(h, t, p)}")
             print(f"{h.name} enabled: {h.enabled()}")
         if cmd == "on":
             print("\n".join(ensure(chosen)))
@@ -472,18 +537,19 @@ def main(argv: list[str]) -> int:
             print(f"{h.name}: enabled={h.enabled()} installed={h.installed()}")
             for t, p in h.targets():
                 s, pf = state(t, p)
-                print(f"  {t}: {s}" + (f" ({pf.name})" if pf else ""))
+                print(f"  {t}: {s}" + (f" ({pf.name})" if pf else "")
+                      + (f", audit {audit_state(t, p)[0]}" if h.audited else ""))
     elif cmd == "rebuild":
         for h in chosen:  # clean reinstall: uninstall, then ensure() installs and patches
             for tg, p in h.targets():
-                remove(tg, p)
+                unpatch_all(h, tg, p)
             if find(h.name):  # without the CLI there is nothing to uninstall; ensure() says how to get it
                 print(f"{h.name} uninstall {outcome(h.uninstall())}")
             print("\n".join(ensure([h])) or "nothing to do")
     elif cmd == "update":
         for h in chosen:
             for tg, p in h.targets():  # a clean tree lets the host update it
-                remove(tg, p)
+                unpatch_all(h, tg, p)
             print(f"{h.name} update {outcome(h.update())}")
             print("\n".join(ensure([h])) or "patch already in place")
     elif cmd == "refresh":

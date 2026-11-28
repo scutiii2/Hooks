@@ -192,3 +192,46 @@ def test_install_says_once_when_the_cli_is_missing(monkeypatch):
     for host in te_patch.HOSTS:
         assert not host.install() and not calls
         assert te_patch.outcome(False).count("not found on PATH") == 1 and f"install-cli {host.name}" in te_patch.LAST_ERROR[0]
+
+
+def test_claude_commands_are_audited_and_skipped_when_they_cannot_be(monkeypatch):
+    from core.py import claude_audit
+
+    seen = []
+    monkeypatch.setattr(te_patch, "find", lambda p: "C:/x/claude.exe")
+    monkeypatch.setattr(claude_audit, "run", lambda argv, **k: seen.append((argv, k["source"], k["purpose"]))
+                        or subprocess.CompletedProcess(argv, 0, b"", b""))
+    assert te_patch.run("claude", "plugin", "install", te_patch.KEY)
+    assert seen == [(["C:/x/claude.exe", "plugin", "install", te_patch.KEY], "te_patch", f"plugin install {te_patch.KEY}")]
+
+    def refuse(argv, **kwargs):
+        raise claude_audit.AuditError("cannot write")
+
+    monkeypatch.setattr(claude_audit, "run", refuse)
+    monkeypatch.setattr(te_patch.subprocess, "run", lambda *a, **k: pytest.fail("ran without a record"))
+    assert not te_patch.run("claude", "plugin", "update", te_patch.KEY) and "cannot write" in te_patch.LAST_ERROR[0]
+
+
+def test_ensure_warns_when_claude_calls_cannot_be_audited(tmp_path, monkeypatch):
+    monkeypatch.setattr(te_patch, "apply", lambda t, p: "applied")
+    monkeypatch.setattr(te_patch, "audit_apply", lambda t, p: "conflict")
+    host = Fake(True, tmp_path)
+    host.n, host.audited = 1, True
+    assert any("NOT audited" in n for n in te_patch.ensure([host]))
+    monkeypatch.setattr(te_patch, "audit_apply", lambda t, p: "applied")
+    assert te_patch.ensure([host]) == []
+
+
+def test_audit_patch_applies_and_removes_beside_the_history_patch(tmp_path, monkeypatch):
+    target = tmp_path / "inst"
+    (target / "lib" / "tokeneconomizer").mkdir(parents=True)
+    patch = tmp_path / "claude-audit.patch"
+    patch.write_text("diff --git a/tokeneconomizer/new.py b/tokeneconomizer/new.py\nnew file mode 100644\n"
+                     "--- /dev/null\n+++ b/tokeneconomizer/new.py\n@@ -0,0 +1 @@\n+x = 1\n", newline="\n")
+    monkeypatch.setattr(te_patch, "audit_patches", lambda: [patch])
+    monkeypatch.setattr(te_patch, "AUDIT_POINTER", tmp_path / "pointer")
+    assert te_patch.audit_apply(target, "lib") == "applied now"
+    assert te_patch.audit_apply(target, "lib") == "applied"
+    assert (tmp_path / "pointer").read_text(encoding="utf-8") == str(te_patch.AUDIT_MODULE)
+    assert te_patch.AUDIT_MODULE.is_file()
+    assert te_patch.audit_remove(target, "lib") == "removed" and not (target / "lib" / "tokeneconomizer" / "new.py").exists()

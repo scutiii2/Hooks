@@ -3,7 +3,7 @@ import json
 from dataclasses import dataclass
 
 from ...privacy import is_private
-from .approval import CallDenied
+from .claude import CallBlocked
 from .replay import CallCapReached
 from .scoring import Floors, outcomes, score, suggestion
 from .store import OptError
@@ -115,6 +115,6 @@ class Optimizer:
                     break
         except CallCapReached:
             stopped = "call cap"
-        except CallDenied as e:
+        except CallBlocked as e:
             stopped = str(e).rstrip(".")
         return Result(overrides, rejected, before, best, stopped)

@@ -95,8 +95,9 @@ def read_log(file: str, rows: int, prompts: bool) -> list[dict] | None:
     add_status(records, file)
     if not prompts:
         for r in records:
-            if "input_text" in r:
-                r["input_text"] = "(hidden)"
+            for key in ("input_text", "input", "output", "stderr", "answer"):
+                if r.get(key):
+                    r[key] = "(hidden)"
     return records
 
 

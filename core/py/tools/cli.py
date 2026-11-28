@@ -24,9 +24,10 @@ COMMANDS = {
     "watch": (["-m", "core.py.tools.watch_decisions"], "[--last N]", "live decisions in the terminal"),
     "calibrate": (["-m", "core.py.tools.calibrate"], "[--since EPOCH]", "follow rate per confidence bucket"),
     "label": (["-m", "core.py.tools.label_review"], "skill", "review and correct logged predictions"),
+    "claude_audit": (["-m", "core.py.claude_audit"], "[--source NAME] [--last N] [--show N]", "every claude CLI call made by these hooks and TokenEconomizer"),
     "export": (["-m", "core.py.tools.export_training_data"], "skill", "labeled data to training JSONL"),
     "settings": (["-m", "core.py.tools.manage_hooks"], "add|remove [--host claude|codex] [file]", "install or remove hooks in Claude settings or Codex hooks.json"),
-    "router_opt": (["-m", "core.py.tools.router_opt"], "sample|label|review|tune|optimize|test|apply|audit","tune router floors and descriptions from labeled prompts"),
+    "router_opt": (["-m", "core.py.tools.router_opt"], "sample|label|review|tune|optimize|test|apply", "tune router floors and descriptions from labeled prompts"),
 }
 
 

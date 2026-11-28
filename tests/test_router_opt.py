@@ -74,9 +74,8 @@ def test_sample_splits_by_session_and_weights_back_to_traffic():
     assert rows == build_sample(_log_rows(), {"alpha"}, Floors(60, {}), 400, seed=0)
 
 
-from core.py.tools.router_opt.approval import Approver, CallDenied
-from core.py.tools.router_opt.audit import AuditLog, listing
-from core.py.tools.router_opt.claude import ClaudeClient
+from core.py.claude_audit import AuditLog
+from core.py.tools.router_opt.claude import CallBlocked, ClaudeClient
 from core.py.tools.router_opt.labeling import Labels, ask_skill, label_user, label_with_claude, review
 from core.py.tools.router_opt.store import OptError, OptStore
 
@@ -103,89 +102,57 @@ GOOD = json.dumps({"is_error": False, "structured_output": {"ok": 1}, "total_cos
                    "modelUsage": {"model-x": {}}})
 
 
-def _client(tmp_path, runs, answers="y", bodies=(GOOD,), environ=None, **kwargs):
+def _client(tmp_path, runs, bodies=(GOOD,), environ=None, **kwargs):
     """A client whose runner records into `runs` and returns `bodies` in turn (the last one repeats)."""
-    replies = iter(answers)
 
     def runner(command, **options):
         runs.append((command, options))
         body = bodies[min(len(runs), len(bodies)) - 1]
         return subprocess.CompletedProcess(command, 0, body, "")
 
-    approver = Approver(lambda _: next(replies), lambda _: None, interactive=True)
-    audit = AuditLog(str(tmp_path / "calls.jsonl"))
-    return ClaudeClient("sonnet", approver, audit, "label", runner=runner, environ=environ or {}, **kwargs), audit
+    log = AuditLog(str(tmp_path / "calls.jsonl"))
+    return ClaudeClient("sonnet", "label", runner=runner, environ=environ or {}, log=log, **kwargs), log
 
 
-def test_claude_call_is_safe_approved_and_audited(tmp_path):
+def test_claude_call_runs_without_asking_and_is_audited(tmp_path, monkeypatch):
+    monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("asked"))
     runs = []
     environ = {"PATH": "p", "ANTHROPIC_API_KEY": "k", "TYPESAFE_API_KEY": "j"}
-    client, audit = _client(tmp_path, runs, environ=environ)
+    client, log = _client(tmp_path, runs, environ=environ)
     assert client.ask("the prompt", {}, items=3) == {"ok": 1}
     command, options = runs[0]
     assert "--safe-mode" in command and command[command.index("--tools") + 1] == ""
     assert options["env"] == {"PATH": "p"}
-    call = audit.calls()[0]
-    assert call["decision"] == "approved" and call["ok"] and call["prompt"] == "the prompt"
-    assert call["items"] == 3 and call["cost_usd"] == 0.01 and call["models"] == ["model-x"]
-    assert "Sent 1, declined 0" in listing(audit.calls())
+    call = log.calls()[0]
+    assert call["source"] == "router_opt" and call["purpose"] == "label" and call["ok"]
+    assert call["input"] == "the prompt" and call["items"] == 3 and call["output"] == GOOD
+    assert call["cost_usd"] == 0.01 and call["models"] == ["model-x"] and call["answer"] == {"ok": 1}
+    assert call["api_key_set"] is False and call["endpoint"] == "api.anthropic.com"
 
 
-def test_declined_call_sends_nothing_and_is_recorded(tmp_path):
+def test_both_attempts_are_recorded_and_cap_holds(tmp_path):
     runs = []
-    client, audit = _client(tmp_path, runs, answers="n")
-    with pytest.raises(CallDenied):
-        client.ask("hi", {})
-    assert not runs and audit.calls()[0]["decision"] == "denied"
-
-
-def test_retry_asks_again(tmp_path):
-    runs = []
-    client, audit = _client(tmp_path, runs, answers="yn", bodies=("not json",))
-    with pytest.raises(CallDenied):
-        client.ask("hi", {})
-    assert len(runs) == 1 and [c["decision"] for c in audit.calls()] == ["approved", "denied"]
-    assert audit.calls()[0]["ok"] is False and audit.calls()[0]["stdout"] == "not json"
-
-
-def test_approve_rest_cap_and_two_failures(tmp_path):
-    runs = []
-    client, audit = _client(tmp_path, runs, answers="a", max_calls=2)
-    client.ask("one", {})
-    client.ask("two", {})
-    with pytest.raises(CallDenied, match="cap of 2"):
-        client.ask("three", {})
-    assert [c["decision"] for c in audit.calls()] == ["approved", "auto-approved"] and len(runs) == 2
-    failing, _ = _client(tmp_path / "b", [], answers="a", bodies=("not json",))
+    client, log = _client(tmp_path, runs, bodies=("not json",), max_calls=3)
     with pytest.raises(OptError, match="failed twice"):
-        failing.ask("hi", {})
+        client.ask("hi", {})
+    assert [(c["attempt"], c["ok"], c["output"]) for c in log.calls()] == [(1, False, "not json"), (2, False, "not json")]
+    with pytest.raises(CallBlocked, match="cap of 3"):
+        client.ask("hi", {})
+    assert len(runs) == 3
 
 
 def test_foreign_endpoint_and_unwritable_log_block_the_call(tmp_path):
     runs = []
-    client, audit = _client(tmp_path, runs, environ={"ANTHROPIC_BASE_URL": "https://elsewhere.example/v1"})
-    with pytest.raises(CallDenied, match="elsewhere.example"):
+    client, log = _client(tmp_path, runs, environ={"ANTHROPIC_BASE_URL": "https://elsewhere.example/v1"})
+    with pytest.raises(CallBlocked, match="elsewhere.example"):
         client.ask("hi", {})
-    assert not runs and audit.calls()[0]["decision"] == "denied"
+    assert not runs and log.calls()[0]["blocked"] and log.calls()[0]["ok"] is False
     (tmp_path / "blocked").write_text("a file, so no folder can be made under it", encoding="utf-8")
     client, _ = _client(tmp_path, runs)
-    client.audit = AuditLog(str(tmp_path / "blocked" / "calls.jsonl"))
-    with pytest.raises(OptError, match="audit log"):
+    client.log = AuditLog(str(tmp_path / "blocked" / "calls.jsonl"))
+    with pytest.raises(OptError, match="No call is made without a record"):
         client.ask("hi", {})
     assert not runs
-
-
-def test_approver_views_and_refuses_without_terminal_or_answer():
-    shown = []
-    replies = iter(["v", "maybe", "y"])
-    assert Approver(lambda _: next(replies), shown.append, True).approve("sum", "FULL") == "approved"
-    assert "FULL" in shown
-    assert Approver(lambda _: pytest.fail("asked"), shown.append, False).approve("sum", "p") == "denied"
-
-    def closed(_):
-        raise EOFError
-
-    assert Approver(closed, shown.append, True).approve("sum", "p") == "denied"
 
 
 def test_rows_that_became_private_are_not_sent(tmp_path):
@@ -196,15 +163,15 @@ def test_rows_that_became_private_are_not_sent(tmp_path):
     assert not claude.prompts
 
 
-def test_loop_stops_cleanly_when_a_call_is_declined(tmp_path):
-    class Declines:
+def test_loop_stops_cleanly_when_a_call_is_blocked(tmp_path):
+    class Blocks:
         def ask(self, prompt, schema, items=0):
-            raise CallDenied("Claude call not approved.")
+            raise CallBlocked("Claude call cap reached.")
 
     replayer = Replayer(_alpha_only_when_described, 20)
-    optimizer = Optimizer(replayer, Declines(), {1: "a", 2: "a"}, Floors(60, {}), [("a", "vague")])
+    optimizer = Optimizer(replayer, Blocks(), {1: "a", 2: "a"}, Floors(60, {}), [("a", "vague")])
     result = optimizer.run([_sample_row(1)], [_sample_row(2, "selection")], {}, [], out=lambda _: None)
-    assert result.stopped == "Claude call not approved" and result.overrides == {}
+    assert result.stopped == "Claude call cap reached" and result.overrides == {}
 
 
 def test_claude_labels_skip_test_rows_and_invalid_names(tmp_path):

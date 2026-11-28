@@ -1,0 +1,132 @@
+diff --git a/tokeneconomizer/plugin/claude_audit.py b/tokeneconomizer/plugin/claude_audit.py
+new file mode 100644
+index 0000000..8a6b56b
+--- /dev/null
++++ b/tokeneconomizer/plugin/claude_audit.py
+@@ -0,0 +1,39 @@
++"""Local addition (AI/Hooks claude-audit.patch): record every `claude` CLI call this plugin makes.
++
++The recorder is AI/Hooks core/py/claude_audit.py; te_patch.py writes its path to ~/.tokeneconomizer/claude_audit_path.
++If it cannot be loaded or cannot write, an OSError is raised and the call does not run.
++"""
++import importlib.util
++import os
++import sys
++
++POINTER = os.path.join(os.path.expanduser("~"), ".tokeneconomizer", "claude_audit_path")
++SOURCE = "tokeneconomizer"
++
++
++def _recorder():
++    path = os.environ.get("TE_CLAUDE_AUDIT_MODULE")
++    if not path:
++        with open(POINTER, encoding="utf-8") as fh:
++            path = fh.read().strip()
++    spec = importlib.util.spec_from_file_location("hooks_claude_audit", path)
++    if spec is None or not os.path.isfile(path):
++        raise FileNotFoundError(f"Claude audit recorder not found: {path}")
++    module = importlib.util.module_from_spec(spec)
++    sys.modules[spec.name] = module
++    spec.loader.exec_module(module)
++    return module
++
++
++def _purpose(step):
++    """`judge: model call`; the first part is the `te` command this process runs, when it is one."""
++    command = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else "hook"
++    return f"{command}: {step}"
++
++
++def run(argv, step, **kwargs):
++    return _recorder().run(argv, source=SOURCE, purpose=_purpose(step), **kwargs)
++
++
++def begin(argv, step, **kwargs):
++    return _recorder().begin(argv, source=SOURCE, purpose=_purpose(step), **kwargs)
+diff --git a/tokeneconomizer/plugin/sidecall.py b/tokeneconomizer/plugin/sidecall.py
+index e2f11f3..eafcd22 100644
+--- a/tokeneconomizer/plugin/sidecall.py
++++ b/tokeneconomizer/plugin/sidecall.py
+@@ -41,7 +41,7 @@ import subprocess
+ import tempfile
+ 
+ from .. import trace
+-from . import accounting
++from . import accounting, claude_audit
+ 
+ TIMEOUT_S = 180
+ 
+@@ -111,7 +111,7 @@ def claude_flags(cli="claude"):
+     not a session of the person's, and should not appear in their history (`claude --resume`)."""
+     if cli not in _FLAGS:
+         try:
+-            help_text = subprocess.run([cli, "--help"], capture_output=True,
++            help_text = claude_audit.run([cli, "--help"], "help", capture_output=True,
+                                        encoding="utf-8", errors="replace", timeout=30,
+                                        stdin=subprocess.DEVNULL).stdout
+         except (OSError, subprocess.SubprocessError):
+@@ -124,7 +124,7 @@ def claude_call(prompt, model="haiku", cli="claude", timeout=TIMEOUT_S):
+     cmd = [cli, "-p", "--output-format", "json", "--max-turns", "1", "--tools", "",
+            "--model", model or "haiku"] + claude_flags(cli)
+     with tempfile.TemporaryDirectory(prefix="te-side-") as cwd:
+-        out = subprocess.run(cmd, input=prompt, capture_output=True,
++        out = claude_audit.run(cmd, "model call", input=prompt, capture_output=True,
+                              encoding="utf-8", errors="replace", timeout=timeout, env=_env(),
+                              cwd=cwd)
+     try:
+diff --git a/tokeneconomizer/plugin/toolcheck.py b/tokeneconomizer/plugin/toolcheck.py
+index 9aff29e..e8ba6ea 100644
+--- a/tokeneconomizer/plugin/toolcheck.py
++++ b/tokeneconomizer/plugin/toolcheck.py
+@@ -18,6 +18,7 @@ import time
+ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+ 
+ from . import adapter as live_adapter
++from . import claude_audit
+ from .denylist import CODEX_TOGGLES, write_json as _write_json
+ from .sidecall import claude_flags
+ 
+@@ -61,13 +62,19 @@ def _init_tools(extra_args, cli="claude", timeout=60):
+     cmd = [cli, "-p", "Reply with OK", "--output-format", "stream-json", "--verbose",
+            "--model", "haiku", "--max-turns", "1"] + claude_flags(cli) + list(extra_args)
+     with tempfile.TemporaryDirectory(prefix="te-probe-") as cwd:
+-        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+-                             stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace", env=env,
+-                             cwd=cwd)
+-        tools, version = None, None
++        call = claude_audit.begin(cmd, "tool list probe", env=env, cwd=cwd)
++        try:
++            p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
++                                 stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace", env=env,
++                                 cwd=cwd)
++        except OSError as e:
++            call.end(ok=False, error=f"{type(e).__name__}: {e}")
++            raise
++        tools, version, seen = None, None, []
+         deadline = time.time() + timeout
+         try:
+             for line in p.stdout:
++                seen.append(line)
+                 try:
+                     ev = json.loads(line)
+                 except ValueError:
+@@ -80,6 +87,8 @@ def _init_tools(extra_args, cli="claude", timeout=60):
+         finally:
+             p.kill()
+             p.wait()
++            # killed on purpose after the init event, so success means the tool list arrived
++            call.end(p.returncode, "".join(seen), ok=tools is not None, killed_after_init=True)
+     return tools, version
+ 
+ 
+@@ -203,8 +212,8 @@ def _prompt_tokens(extra_args, cli="claude", timeout=180):
+     cmd = [cli, "-p", "Reply with exactly: OK", "--output-format", "json", "--model", "haiku",
+            "--max-turns", "1"] + claude_flags(cli) + list(extra_args)
+     with tempfile.TemporaryDirectory(prefix="te-measure-") as cwd:
+-        out = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", env=env,
+-                             cwd=cwd, timeout=timeout)
++        out = claude_audit.run(cmd, "measure", capture_output=True, encoding="utf-8", errors="replace",
++                               env=env, cwd=cwd, timeout=timeout)
+     data = json.loads(out.stdout or "{}")
+     u = data.get("usage") or {}
+     return (sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens",
