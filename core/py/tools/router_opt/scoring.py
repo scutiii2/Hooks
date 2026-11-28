@@ -22,9 +22,14 @@ class Floors:
         return Floors(self.base, per_skill)
 
 
+def accepted(gold: str | list) -> set:
+    """A label is one skill (or "none"), or a list of skills that would each be right."""
+    return {gold} if isinstance(gold, str) else set(gold)
+
+
 @dataclass(frozen=True)
 class Outcome:
-    gold: str
+    gold: str | list
     skill: str
     confidence: int
     weight: float = 1.0
@@ -48,11 +53,11 @@ def score(outcomes: list[Outcome], floors: Floors) -> Score:
     for item in outcomes:
         picked = suggestion(item.skill, item.confidence, floors)
         total += item.weight
-        wanted += item.weight if item.gold != "none" else 0
+        wanted += item.weight if accepted(item.gold) != {"none"} else 0
         if picked == "none":
             continue
         suggested += item.weight
-        hit = picked == item.gold
+        hit = picked in accepted(item.gold)
         correct += item.weight if hit else 0
         points += item.weight * (CORRECT_POINTS if hit else WRONG_POINTS)
     return Score(points / total if total else 0.0, correct / suggested if suggested else 0.0,

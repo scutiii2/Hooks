@@ -74,6 +74,10 @@ The labels stay apart from `.memory/core/labeled.jsonl`, so `export` never mixes
 - `label user` walks the 60 test rows. It shows no prediction. The user types a skill name, part of a name to
   search, or `none`.
 
+**Several accepted skills (added 2026-11-28):** in `label user` and `review` the user may type several skills,
+comma separated (numbers, names or parts of names), when suggesting any one of them alone would be right. `none`
+cannot be combined. One choice is stored as a string, several as a list. Claude's labels stay single.
+
 ## 3. `review`
 
 - For each train or selection row where Claude and Jev differ (and Jev's pick is still in the catalog), show the
@@ -90,8 +94,8 @@ A suggestion exists when the skill is not `none` and the confidence reaches the 
 
 | Case | Points |
 |---|---|
-| Suggestion equals the label | +1 |
-| Suggestion differs from the label (also when the label is `none`) | -2 |
+| Suggestion is an accepted skill | +1 |
+| Suggestion is not accepted (also when the label is `none`) | -2 |
 | No suggestion | 0 |
 
 The score is the weighted mean of the points. Reports also show precision (correct suggestions / suggestions) and

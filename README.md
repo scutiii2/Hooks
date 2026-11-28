@@ -104,7 +104,9 @@ router sends to Jev. A change is kept only when the score on a separate selectio
   Claude plan.
 - **Claude calls** run without asking, at most 40 per command (`--max-claude-calls`); each one is recorded (see
   [Claude call audit](#claude-call-audit)).
-- **Score:** correct suggestion +1, wrong suggestion -2, none 0.
+- **Labeling:** when more than one skill fits, type them comma separated (`1,2` or names). Add a skill only if
+  suggesting it alone would be right.
+- **Score:** correct suggestion (any accepted skill) +1, wrong suggestion -2, none 0.
 - `test` is meant to run once. `tune` starts a new proposal from the live descriptions, so run it before `optimize`.
 - Only `apply` changes `hooks/skill_router/config.json`; it asks first and keeps a backup. To undo, copy the backup
   from `.data/skill_router/opt/` back.

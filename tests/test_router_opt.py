@@ -320,3 +320,28 @@ def test_test_set_runs_once_and_needs_labels(tmp_path):
 def test_command_names_the_missing_step(tmp_path, capsys):
     assert router_cli.main(["review"], _store(tmp_path)) == 1
     assert "router_opt sample" in capsys.readouterr().out
+
+
+def test_several_accepted_skills(tmp_path):
+    items = [Outcome(["a", "b"], "b", 90), Outcome(["a", "b"], "c", 90), Outcome("none", "a", 10)]
+    result = score(items, Floors(60, {}))
+    assert result.points == pytest.approx((1 - 2) / 3) and result.precision == 0.5 and result.recall == 0.5
+    names = {"x:plan", "x:run", "ux"}
+    answers = iter(["1, ux, 1"])
+    assert ask_skill(names, lambda _: next(answers), lambda _: None, ("x:plan", "x:run")) == ["x:plan", "ux"]
+    shown = []
+    answers = iter(["1,2", "x:run, nope", "run"])  # "none" combined, then an unknown part: both ask again
+    assert ask_skill(names, lambda _: next(answers), shown.append, ("x:plan", "none")) == "x:run"
+    assert any("cannot be combined" in s for s in shown) and any("nope" in s for s in shown)
+    labels = Labels(_store(tmp_path).labels)
+    labels.add(1, "a", "claude", "batch")
+    shown.clear()
+    review([_sample_row(1, predicted="a")], labels, {"a", "b"}, lambda _: "b,a", shown.append)
+    assert labels.current()[1] == ["b", "a"] and any("changed 0 of 1" in s for s in shown)
+
+
+def test_optimizer_treats_any_accepted_skill_as_right():
+    replayer = Replayer(_alpha_only_when_described, 20)
+    optimizer = Optimizer(replayer, _Claude({"edits": []}), {1: ["a", "z"]}, Floors(60, {}), [("a", "alpha")])
+    assert optimizer._errors([_sample_row(1)], {}) == []
+    assert optimizer._propose([{"message": "m", "expected": ["a", "z"], "got": "none"}], {}, []) == {}

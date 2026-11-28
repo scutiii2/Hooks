@@ -4,6 +4,7 @@ import math
 import random
 
 from ...privacy import is_private
+from .scoring import accepted
 
 SPOT_SHARE = 0.1
 LABEL_SCHEMA = {
@@ -36,7 +37,7 @@ class Labels:
     def current(self) -> dict:
         return {**self.by("claude"), **self.by("user")}
 
-    def add(self, row_id, skill: str, labeler: str, via: str):
+    def add(self, row_id, skill: str | list, labeler: str, via: str):
         self.log.append({"id": row_id, "skill": skill, "labeler": labeler, "via": via})
 
 
@@ -77,19 +78,39 @@ def label_with_claude(rows: list, labels: Labels, catalog: list, claude, batch: 
     return left
 
 
-def ask_skill(names: set, ask, out, options: tuple = ()) -> str:
-    """A skill name, "none", or the number of a shown option. Part of a name searches."""
+def _one_skill(typed: str, names: set, out, options: tuple) -> str | None:
+    """The skill (or "none") one entry means, else None after saying what matched."""
+    if typed.isdigit() and 0 < int(typed) <= len(options):
+        return options[int(typed) - 1]
+    if typed == "none" or typed in names:
+        return typed
+    found = sorted(n for n in names if typed and typed.lower() in n.lower())
+    if len(found) == 1:
+        out(f"-> {found[0]}")
+        return found[0]
+    out("\n".join(found[:20]) if found else f"No match for {typed!r}.")
+    return None
+
+
+def ask_skill(names: set, ask, out, options: tuple = ()) -> str | list:
+    """One skill or "none" as a string; several accepted skills (comma separated) as a list."""
+    numbers = ", ".join(str(n) for n in range(1, len(options) + 1))
+    hint = f"{numbers}, " if options else ""
     while True:
-        typed = ask("Skill (name, part of a name, or none): ").strip()
-        if typed.isdigit() and 0 < int(typed) <= len(options):
-            return options[int(typed) - 1]
-        if typed == "none" or typed in names:
-            return typed
-        found = sorted(n for n in names if typed and typed.lower() in n.lower())
-        if len(found) == 1:
-            out(f"-> {found[0]}")
-            return found[0]
-        out("\n".join(found[:20]) if found else "No match.")
+        typed = ask(f"Which skill should load? ({hint}name or part of it, comma for several, or none): ")
+        picked = []
+        for entry in typed.split(",") if typed.strip() else [""]:
+            skill = _one_skill(entry.strip(), names, out, options)
+            if skill is None:
+                break
+            if skill not in picked:
+                picked.append(skill)
+        else:
+            if len(picked) == 1:
+                return picked[0]
+            if "none" not in picked:
+                return picked
+            out('"none" cannot be combined with a skill.')
 
 
 def label_user(rows: list, labels: Labels, names: set, ask=input, out=print):
@@ -125,7 +146,7 @@ def review(rows: list, labels: Labels, names: set, ask=input, out=print, seed: i
         labels.add(row["id"], ask_skill(names, ask, out), "user", "spot")
     spots = {r["id"]: r["skill"] for r in labels.records() if r["via"] == "spot"}
     if spots:
-        changed = sum(skill != claude.get(row_id) for row_id, skill in spots.items())
+        changed = sum(claude.get(row_id) not in accepted(skill) for row_id, skill in spots.items())
         out(f"\nSpot checks changed {changed} of {len(spots)} labels.")
         if changed / len(spots) > SPOT_SHARE:
             out("WARNING: more than 10% changed, so the Claude labels are weak.")

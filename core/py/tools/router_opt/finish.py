@@ -6,7 +6,7 @@ import shutil
 import time
 
 from .optimize import apply_overrides
-from .scoring import outcomes, score, suggestion
+from .scoring import accepted, outcomes, score, suggestion
 from .store import OptError, write_json
 
 
@@ -29,7 +29,8 @@ def run_test(store, rows: list, user_labels: dict, replayer, catalog: list, curr
     for row in test:
         before, after = picks["current"][row["id"]], picks["proposed"][row["id"]]
         if before != after:
-            out(f"\n{row['text']}\n  expected {user_labels[row['id']]}: {before} -> {after}")
+            expected = " or ".join(sorted(accepted(user_labels[row["id"]])))
+            out(f"\n{row['text']}\n  expected {expected}: {before} -> {after}")
     write_json(store.report_path, report)
 
 
