@@ -1,4 +1,4 @@
-"""Detailed record of every `claude` CLI call made from these hooks and by TokenEconomizer.
+"""Detailed record of every `claude` and `codex` CLI call made from these hooks and by TokenEconomizer.
 
     python -m core.py.claude_audit [--source NAME] [--last N] [--show N]
 
@@ -21,6 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 LOG = os.path.join(ROOT, ".data", "core", "claude_calls.jsonl")
 LOCK_WAIT_S = 10.0
 LOCK_STALE_S = 30.0
+MAX_ARGUMENT = 200  # a longer argument is a prompt, not an option
 
 
 class AuditError(OSError):
@@ -33,28 +34,61 @@ def _text(value) -> str | None:
     return value.decode("utf-8", "replace") if isinstance(value, bytes) else str(value)
 
 
-def _environment(env) -> dict:
+def _program(argv: list) -> str:
+    return os.path.splitext(os.path.basename(str(argv[0]).replace("\\", "/")))[0].lower()
+
+
+def _environment(program: str, env) -> dict:
     """Where the call goes and how it signs in. Values of keys and tokens are never recorded."""
-    base = (env.get("ANTHROPIC_BASE_URL") or "").strip()
+    vendor = "OPENAI" if program == "codex" else "ANTHROPIC"
+    base = (env.get(f"{vendor}_BASE_URL") or "").strip()
+    default = "default" if program == "codex" else "api.anthropic.com"  # Codex picks its host from its config
     return {
-        "endpoint": urlsplit(base).hostname if base else "api.anthropic.com",
-        "api_key_set": bool(env.get("ANTHROPIC_API_KEY")),
-        "auth_token_set": bool(env.get("ANTHROPIC_AUTH_TOKEN")),
+        "endpoint": urlsplit(base).hostname if base else default,
+        "api_key_set": bool(env.get(f"{vendor}_API_KEY")),
+        "auth_token_set": bool(env.get("ANTHROPIC_AUTH_TOKEN")) if vendor == "ANTHROPIC" else False,
         "parent_session": env.get("CLAUDE_CODE_SESSION_ID"),
         "te_sidecall": env.get("TE_SIDECALL") == "1",
     }
 
 
+def _model_option(argv: list) -> str | None:
+    for flag, value in zip(argv, argv[1:]):
+        if flag in ("-m", "--model"):
+            return str(value)
+    return None
+
+
+def _codex_events(output: str) -> dict:
+    """Usage, thread and failure from `codex exec --json` (one event per line)."""
+    found = {}
+    for line in output.splitlines():
+        try:
+            event = json.loads(line)
+            kind = event.get("type")
+        except (ValueError, AttributeError):
+            continue
+        if kind == "thread.started":
+            found["cli_session"] = event.get("thread_id")
+        elif kind == "turn.completed":
+            found["usage"] = event.get("usage")
+        elif kind in ("turn.failed", "error"):
+            found["is_error"] = True
+    return found
+
+
 def parse_output(stdout: str | None) -> dict:
-    """Model, usage and cost from `--output-format json`; nothing for any other output."""
+    """Model, usage and cost from `claude --output-format json` or `codex exec --json`; else nothing."""
     try:
         body = json.loads(stdout or "")
-        models = list(body.get("modelUsage") or {})
+        if str(body.get("type", "")).startswith(("thread.", "turn.", "item.", "error")):  # one codex event only
+            return _codex_events(stdout)
+        models =list(body.get("modelUsage") or {})
         return {"models": models, "usage": body.get("usage"), "cost_usd": body.get("total_cost_usd"),
                 "turns": body.get("num_turns"), "permission_denials": body.get("permission_denials"),
                 "claude_session": body.get("session_id"), "is_error": body.get("is_error")}
     except (ValueError, AttributeError, TypeError):
-        return {}
+        return _codex_events(stdout or "")
 
 
 class AuditLog:
@@ -118,12 +152,14 @@ class AuditLog:
 class Call:
     """One started call. `end` records what came back."""
 
-    def __init__(self, log: AuditLog, call_id: str):
-        self.log, self.call_id, self.started = log, call_id, time.monotonic()
+    def __init__(self, log: AuditLog, call_id: str, model: str | None = None):
+        self.log, self.call_id, self.model, self.started = log, call_id, model, time.monotonic()
 
     def end(self, returncode=None, output=None, stderr=None, ok: bool | None = None, **extra):
         output = _text(output)
         parsed = parse_output(output)
+        if self.model and not parsed.get("models"):  # Codex output names no model
+            parsed["models"] = [self.model]
         if ok is None:
             ok = returncode == 0 and not parsed.get("is_error")
         record = {"call_id": self.call_id, "event": "end", "ok": ok, "returncode": returncode,
@@ -136,23 +172,36 @@ class Call:
 
 
 def begin(argv: list, *, source: str, purpose: str, input=None, cwd=None, env=None,
-          log: AuditLog | None = None, **extra) -> Call:
+          log: AuditLog | None = None, program: str | None = None, **extra) -> Call:
     """Write the `start` record; raises AuditError (then the caller must not run the command)."""
-    call = Call(log or AuditLog(), uuid.uuid4().hex)
+    shown = [str(a) for a in argv]
+    program = program or _program(shown)
     prompt = _text(input)
+    if prompt is None:  # `codex exec` takes the prompt as an argument: keep it with the input, not the command
+        moved = [a for a in shown[1:] if len(a) > MAX_ARGUMENT or "\n" in a]
+        if moved:
+            prompt = "\n".join(moved)
+            shown = [shown[0]] + ["<in input>" if a in moved else a for a in shown[1:]]
+    model = _model_option(shown) if program == "codex" else None
+    call = Call(log or AuditLog(), uuid.uuid4().hex, model)
     call.log.append({
-        "call_id": call.call_id, "event": "start", "source": source, "purpose": purpose,
-        "argv": [str(a) for a in argv], "cwd": str(cwd or os.getcwd()), "caller": sys.argv, "pid": os.getpid(),
+        "call_id": call.call_id, "event": "start", "source": source, "program": program, "purpose": purpose,
+        "argv": shown, "cwd": str(cwd or os.getcwd()), "caller": _caller(), "pid": os.getpid(),
         "input": prompt, "input_chars": len(prompt or ""),
-        **_environment(os.environ if env is None else env), **extra,
+        **_environment(program, os.environ if env is None else env), **extra,
     })
     return call
 
 
-def run(argv: list, *, source: str, purpose: str, runner=subprocess.run, log: AuditLog | None = None, **kwargs):
+def _caller() -> list:
+    return [a if len(a) <= MAX_ARGUMENT else a[:MAX_ARGUMENT] + "..." for a in sys.argv]
+
+
+def run(argv: list, *, source: str, purpose: str, runner=subprocess.run, log: AuditLog | None = None,
+        program: str | None = None, **kwargs):
     """`subprocess.run` with a record before and after. Errors are recorded and raised unchanged."""
     call = begin(argv, source=source, purpose=purpose, input=kwargs.get("input"), cwd=kwargs.get("cwd"),
-                 env=kwargs.get("env"), log=log, timeout_s=kwargs.get("timeout"))
+                 env=kwargs.get("env"), log=log, program=program, timeout_s=kwargs.get("timeout"))
     try:
         done = runner(argv, **kwargs)
     except BaseException as e:  # timeout and Ctrl+C included
@@ -166,13 +215,14 @@ def run(argv: list, *, source: str, purpose: str, runner=subprocess.run, log: Au
 def listing(calls: list[dict]) -> str:
     """One line per call, numbered by position in the whole log, then totals. No prompt text."""
     if not calls:
-        return "No Claude calls recorded."
+        return "No CLI calls recorded."
     lines = []
     for call in calls:
         when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(call["time"]))
         state = {True: "ok", False: "FAILED"}.get(call.get("ok"), "no end")
         cost = call.get("cost_usd") or 0
         lines.append(f"{call.get('number', '-'):>4}  {when}  {call.get('source', '?'):<14} "
+                     f"{call.get('program', 'claude'):<7}"
                      f"{str(call.get('purpose', '?'))[:28]:<28} {state:<6} in {call.get('input_chars', 0):<7}"
                      f"${cost:.4f}  {','.join(call.get('models') or [])}")
     lines.append(f"Calls {len(calls)}, failed {sum(c.get('ok') is False for c in calls)}, "
@@ -182,8 +232,9 @@ def listing(calls: list[dict]) -> str:
 
 
 def main(argv: list[str] | None = None, log: AuditLog | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="claude_audit", description="Recorded claude CLI calls.")
+    parser = argparse.ArgumentParser(prog="claude_audit", description="Recorded claude and codex CLI calls.")
     parser.add_argument("--source", help="router_opt, te_patch or tokeneconomizer")
+    parser.add_argument("--program", choices=("claude", "codex"))
     parser.add_argument("--last", type=int, default=50, help="how many calls to list (0 = all)")
     parser.add_argument("--show", type=int, metavar="N", help="print call N in full")
     args = parser.parse_args(argv)
@@ -203,6 +254,8 @@ def main(argv: list[str] | None = None, log: AuditLog | None = None) -> int:
         return 0
     if args.source:
         calls = [c for c in calls if c.get("source") == args.source]
+    if args.program:  # records made before Codex was added have no program: they are claude calls
+        calls = [c for c in calls if c.get("program", "claude") == args.program]
     print(listing(calls[-args.last:] if args.last > 0 else calls))
     return 0
 

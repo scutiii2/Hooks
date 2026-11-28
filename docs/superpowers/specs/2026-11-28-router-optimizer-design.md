@@ -152,7 +152,7 @@ Changed 2026-11-28: the per-call approval prompt added earlier that day was remo
 call is recorded instead, for all Claude CLI use in these hooks and in TokenEconomizer.
 
 - Calls from `label claude` and `optimize` run without asking. `--max-claude-calls` (default 40) caps them.
-- The record is `.data/core/claude_calls.jsonl`, written by `core/py/claude_audit.py`; see "Claude call audit" in
+- The record is `.data/core/claude_calls.jsonl`, written by `core/py/claude_audit.py`; see "Claude and Codex call audit" in
   `README.md`. If it cannot be written, no call is made.
 - Kept: the child process does not get `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `TYPESAFE_API_KEY`; an
   `ANTHROPIC_BASE_URL` other than `https://api.anthropic.com` blocks the call; privacy rules run again before rows

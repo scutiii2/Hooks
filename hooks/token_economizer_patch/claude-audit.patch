@@ -1,10 +1,10 @@
 diff --git a/tokeneconomizer/plugin/claude_audit.py b/tokeneconomizer/plugin/claude_audit.py
 new file mode 100644
-index 0000000..8a6b56b
+index 0000000..a3538f5
 --- /dev/null
 +++ b/tokeneconomizer/plugin/claude_audit.py
 @@ -0,0 +1,39 @@
-+"""Local addition (AI/Hooks claude-audit.patch): record every `claude` CLI call this plugin makes.
++"""Local addition (AI/Hooks claude-audit.patch): record every `claude` and `codex` CLI call this plugin makes.
 +
 +The recorder is AI/Hooks core/py/claude_audit.py; te_patch.py writes its path to ~/.tokeneconomizer/claude_audit_path.
 +If it cannot be loaded or cannot write, an OSError is raised and the call does not run.
@@ -24,7 +24,7 @@ index 0000000..8a6b56b
 +            path = fh.read().strip()
 +    spec = importlib.util.spec_from_file_location("hooks_claude_audit", path)
 +    if spec is None or not os.path.isfile(path):
-+        raise FileNotFoundError(f"Claude audit recorder not found: {path}")
++        raise FileNotFoundError(f"CLI audit recorder not found: {path}")
 +    module = importlib.util.module_from_spec(spec)
 +    sys.modules[spec.name] = module
 +    spec.loader.exec_module(module)
@@ -43,8 +43,29 @@ index 0000000..8a6b56b
 +
 +def begin(argv, step, **kwargs):
 +    return _recorder().begin(argv, source=SOURCE, purpose=_purpose(step), **kwargs)
+diff --git a/tokeneconomizer/plugin/denylist.py b/tokeneconomizer/plugin/denylist.py
+index ad2b62c..d876923 100644
+--- a/tokeneconomizer/plugin/denylist.py
++++ b/tokeneconomizer/plugin/denylist.py
+@@ -48,6 +48,7 @@ import time
+ 
+ from .. import trace
+ from . import adapter as live_adapter
++from . import claude_audit
+ 
+ SETTINGS_REL = os.path.join(".claude", "settings.local.json")
+ CODEX_CONFIG_REL = os.path.join(".codex", "config.toml")
+@@ -401,7 +402,7 @@ def codex_config_error(repo_root, cli="codex", timeout=30):
+     if not shutil.which(cli):
+         return None
+     try:
+-        out = subprocess.run([cli, "features", "list"], capture_output=True,
++        out = claude_audit.run([cli, "features", "list"], "codex features", program="codex", capture_output=True,
+                              encoding="utf-8", errors="replace", cwd=repo_root, timeout=timeout,
+                              env=dict(os.environ, TE_SIDECALL="1"))
+     except (OSError, subprocess.SubprocessError):
 diff --git a/tokeneconomizer/plugin/sidecall.py b/tokeneconomizer/plugin/sidecall.py
-index e2f11f3..eafcd22 100644
+index e2f11f3..5e034d5 100644
 --- a/tokeneconomizer/plugin/sidecall.py
 +++ b/tokeneconomizer/plugin/sidecall.py
 @@ -41,7 +41,7 @@ import subprocess
@@ -61,7 +82,7 @@ index e2f11f3..eafcd22 100644
      if cli not in _FLAGS:
          try:
 -            help_text = subprocess.run([cli, "--help"], capture_output=True,
-+            help_text = claude_audit.run([cli, "--help"], "help", capture_output=True,
++            help_text = claude_audit.run([cli, "--help"], "help", program="claude", capture_output=True,
                                         encoding="utf-8", errors="replace", timeout=30,
                                         stdin=subprocess.DEVNULL).stdout
          except (OSError, subprocess.SubprocessError):
@@ -70,12 +91,21 @@ index e2f11f3..eafcd22 100644
             "--model", model or "haiku"] + claude_flags(cli)
      with tempfile.TemporaryDirectory(prefix="te-side-") as cwd:
 -        out = subprocess.run(cmd, input=prompt, capture_output=True,
-+        out = claude_audit.run(cmd, "model call", input=prompt, capture_output=True,
++        out = claude_audit.run(cmd, "model call", program="claude", input=prompt, capture_output=True,
                               encoding="utf-8", errors="replace", timeout=timeout, env=_env(),
                               cwd=cwd)
      try:
+@@ -146,7 +146,7 @@ def codex_call(prompt, model="", cli="codex", timeout=TIMEOUT_S):
+         cmd += ["-m", model]
+     cmd.append(prompt)
+     with tempfile.TemporaryDirectory(prefix="te-side-") as cwd:
+-        out = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace",
++        out = claude_audit.run(cmd, "codex model call", program="codex", capture_output=True, encoding="utf-8", errors="replace",
+                              timeout=timeout, env=_env(), cwd=cwd)
+     text, usage = "", None
+     for line in (out.stdout or "").splitlines():
 diff --git a/tokeneconomizer/plugin/toolcheck.py b/tokeneconomizer/plugin/toolcheck.py
-index 9aff29e..e8ba6ea 100644
+index 9aff29e..38c1f77 100644
 --- a/tokeneconomizer/plugin/toolcheck.py
 +++ b/tokeneconomizer/plugin/toolcheck.py
 @@ -18,6 +18,7 @@ import time
@@ -86,6 +116,15 @@ index 9aff29e..e8ba6ea 100644
  from .denylist import CODEX_TOGGLES, write_json as _write_json
  from .sidecall import claude_flags
  
+@@ -41,7 +42,7 @@ def verify_codex(repo_root, capabilities, cli="codex", timeout=30):
+     if not feats or not shutil.which(cli):
+         return None
+     try:
+-        out = subprocess.run([cli, "features", "list"], capture_output=True,
++        out = claude_audit.run([cli, "features", "list"], "codex features", program="codex", capture_output=True,
+                              encoding="utf-8", errors="replace", cwd=repo_root, timeout=timeout,
+                              env=dict(os.environ, TE_SIDECALL="1"))
+     except (OSError, subprocess.SubprocessError):
 @@ -61,13 +62,19 @@ def _init_tools(extra_args, cli="claude", timeout=60):
      cmd = [cli, "-p", "Reply with OK", "--output-format", "stream-json", "--verbose",
             "--model", "haiku", "--max-turns", "1"] + claude_flags(cli) + list(extra_args)
@@ -94,7 +133,7 @@ index 9aff29e..e8ba6ea 100644
 -                             stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace", env=env,
 -                             cwd=cwd)
 -        tools, version = None, None
-+        call = claude_audit.begin(cmd, "tool list probe", env=env, cwd=cwd)
++        call = claude_audit.begin(cmd, "tool list probe", program="claude", env=env, cwd=cwd)
 +        try:
 +            p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
 +                                 stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace", env=env,
@@ -115,18 +154,25 @@ index 9aff29e..e8ba6ea 100644
              p.kill()
              p.wait()
 +            # killed on purpose after the init event, so success means the tool list arrived
-+            call.end(p.returncode, "".join(seen), ok=tools is not None, killed_after_init=True)
++            call.end(p.poll(), "".join(seen), ok=tools is not None, killed_after_init=True)
      return tools, version
  
  
-@@ -203,8 +212,8 @@ def _prompt_tokens(extra_args, cli="claude", timeout=180):
+@@ -203,7 +212,7 @@ def _prompt_tokens(extra_args, cli="claude", timeout=180):
      cmd = [cli, "-p", "Reply with exactly: OK", "--output-format", "json", "--model", "haiku",
             "--max-turns", "1"] + claude_flags(cli) + list(extra_args)
      with tempfile.TemporaryDirectory(prefix="te-measure-") as cwd:
 -        out = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", env=env,
--                             cwd=cwd, timeout=timeout)
-+        out = claude_audit.run(cmd, "measure", capture_output=True, encoding="utf-8", errors="replace",
-+                               env=env, cwd=cwd, timeout=timeout)
++        out = claude_audit.run(cmd, "measure", program="claude", capture_output=True, encoding="utf-8", errors="replace", env=env,
+                              cwd=cwd, timeout=timeout)
      data = json.loads(out.stdout or "{}")
      u = data.get("usage") or {}
-     return (sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens",
+@@ -217,7 +226,7 @@ def _codex_prompt_chars(overrides, cli="codex", timeout=60):
+     for table, key, value in overrides:
+         cmd += ["-c", f"{table}.{key}={value}" if table else f"{key}={value}"]
+     with tempfile.TemporaryDirectory(prefix="te-measure-") as cwd:
+-        out = subprocess.run(cmd + ["OK"], capture_output=True, encoding="utf-8", errors="replace",
++        out = claude_audit.run(cmd + ["OK"], "codex prompt size", program="codex", capture_output=True, encoding="utf-8", errors="replace",
+                              cwd=cwd, timeout=timeout, env=dict(os.environ, TE_SIDECALL="1"))
+     return len(out.stdout or "") if out.returncode == 0 else None
+ 

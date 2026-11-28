@@ -203,6 +203,7 @@ def test_claude_commands_are_audited_and_skipped_when_they_cannot_be(monkeypatch
                         or subprocess.CompletedProcess(argv, 0, b"", b""))
     assert te_patch.run("claude", "plugin", "install", te_patch.KEY)
     assert seen == [(["C:/x/claude.exe", "plugin", "install", te_patch.KEY], "te_patch", f"plugin install {te_patch.KEY}")]
+    assert te_patch.run("codex", "plugin", "add", te_patch.KEY) and len(seen) == 2  # codex is recorded too
 
     def refuse(argv, **kwargs):
         raise claude_audit.AuditError("cannot write")

@@ -8,8 +8,9 @@ Installs TokenEconomizer for Claude Code and Codex when missing, then keeps the 
   - plugin installed: re-applies the patch if an update dropped it;
   - upstream changed the same lines: status `conflict`, bootstrap stays off there until `refresh`.
   - Fails open; speaks only on install, re-apply or conflict.
-- `claude-audit.patch` (Claude host only) makes the plugin record its `claude` calls through
-  `core/py/claude_audit.py`; it is applied, removed and checked together with the history patch, and
+- `claude-audit*.patch` (one per upstream version: `claude-audit.patch` for the copy Claude runs,
+  `claude-audit-747b801.patch` for the checkout Codex runs) makes the plugin record its `claude` and `codex` calls
+  through `core/py/claude_audit.py`; it is applied, removed and checked together with the history patch, and
   `te_patch.py` writes the recorder's path to `~/.tokeneconomizer/claude_audit_path`. `refresh` rebuilds only
   the history patch. `te_patch.py`'s own `claude plugin` commands are recorded too.
 - Per-host switch: Claude `enabledPlugins`, Codex `[plugins."tokeneconomizer@tokeneconomizer"] enabled`. A host switched off is not installed or patched.

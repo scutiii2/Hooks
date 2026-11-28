@@ -80,13 +80,13 @@ def run(*cmd: str, cwd: Path | None = None, timeout: int = 300) -> bool:
 
 
 def _execute(cmd: tuple, argv: list, **kwargs):
-    """subprocess.run; every `claude` call is recorded first, and does not run when it cannot be recorded."""
-    if cmd[0] != "claude":
+    """subprocess.run; every `claude` or `codex` call is recorded first, and does not run when it cannot be."""
+    if cmd[0] not in CLI_INSTALLERS:  # the two agent CLIs
         return subprocess.run(argv, **kwargs)
     if str(HERE.parents[1]) not in sys.path:  # this file runs by path
         sys.path.insert(0, str(HERE.parents[1]))
     from core.py import claude_audit
-    return claude_audit.run(argv, source="te_patch", purpose=" ".join(cmd[1:4]), **kwargs)
+    return claude_audit.run(argv, source="te_patch", program=cmd[0], purpose=" ".join(cmd[1:4]), **kwargs)
 
 
 def outcome(ok: bool) -> str:
@@ -146,7 +146,7 @@ class Host:
 
 class ClaudeHost(Host):
     name = "claude"
-    audited = True  # its plugin calls the `claude` CLI, so it also gets the audit patch
+    audited = True  # its plugin calls the `claude` CLI, so it gets the audit patch
     settings = CLAUDE / "settings.json"
     registry = CLAUDE / "plugins" / "installed_plugins.json"
 
@@ -206,6 +206,7 @@ class ClaudeHost(Host):
 
 class CodexHost(Host):
     name = "codex"
+    audited = True  # its plugin calls the `codex` CLI
     config = CODEX / "config.toml"
     section = f'[plugins."{KEY}"]'
 
@@ -374,9 +375,9 @@ def ensure(hosts=HOSTS) -> list[str]:
             if h.audited:
                 a = audit_apply(t, prefix)
                 if a == "applied now":
-                    notes.append(f"Claude-call audit patch applied to {h.name} ({t.name}).")
+                    notes.append(f"CLI-call audit patch applied to {h.name} ({t.name}).")
                 elif a != "applied":
-                    notes.append(f"WARNING: TokenEconomizer's Claude calls are NOT audited on {h.name} ({t.name}): "
+                    notes.append(f"WARNING: TokenEconomizer's CLI calls are NOT audited on {h.name} ({t.name}): "
                                  f"audit patch {a}.")
             r = apply(t, prefix)
             if r == "applied now":
@@ -466,7 +467,7 @@ def health() -> list[tuple[str, str, str]]:
         else:
             out.append(("ok", f"{h.name}: TokenEconomizer installed" + ("" if h.enabled() else " (turned off)"), ""))
             if h.audited and h.enabled() and any(audit_state(t, p)[0] != "applied" for t, p in h.targets()):
-                out.append(("warn", f"{h.name}: TokenEconomizer's Claude calls are not audited (te_patch.py ensure {h.name})",
+                out.append(("warn", f"{h.name}: TokenEconomizer's CLI calls are not audited (te_patch.py ensure {h.name})",
                             "ensure"))
     return out
 

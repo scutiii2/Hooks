@@ -103,7 +103,7 @@ router sends to Jev. A change is kept only when the score on a separate selectio
 - **Cost:** `optimize` and `test` make paid Jev calls (cap 8000 per run); `label claude` and `optimize` use your
   Claude plan.
 - **Claude calls** run without asking, at most 40 per command (`--max-claude-calls`); each one is recorded (see
-  [Claude call audit](#claude-call-audit)).
+  [Claude and Codex call audit](#claude-and-codex-call-audit)).
 - **Labeling:** when more than one skill fits, type them comma separated (`1,2` or names). Add a skill only if
   suggesting it alone would be right.
 - **Score:** correct suggestion (any accepted skill) +1, wrong suggestion -2, none 0.
@@ -111,19 +111,19 @@ router sends to Jev. A change is kept only when the score on a separate selectio
 - Only `apply` changes `hooks/skill_router/config.json`; it asks first and keeps a backup. To undo, copy the backup
   from `.data/skill_router/opt/` back.
 
-## Claude call audit
+## Claude and Codex call audit
 
-Every `claude` CLI call made by these hooks and by TokenEconomizer is recorded in
-`.data/core/claude_calls.jsonl`. Calls run without asking.
+Every `claude` and `codex` CLI call made by these hooks and by TokenEconomizer is recorded in
+`.data/core/claude_calls.jsonl` (the name predates Codex). Calls run without asking.
 
 | Source | Calls |
 |---|---|
 | `router_opt` | labeling and description edits |
-| `te_patch` | `claude plugin marketplace add/update/remove`, `plugin install/uninstall/update` |
-| `tokeneconomizer` | loop-guard judge and redirect, micro-skills proposer, `claude --help`, `toolprune refresh-catalog` and `measure` (through `claude-audit.patch`) |
+| `te_patch` | `claude plugin ...` and `codex plugin ...` (marketplace and plugin commands) |
+| `tokeneconomizer` | loop-guard judge and redirect, micro-skills proposer, `claude --help`, `toolprune refresh-catalog` and `measure`; `codex exec`, `features list` and `debug prompt-input` (through the `claude-audit*.patch` files) |
 
 ```bat
-.venv\Scripts\python.exe -m core.py.tools.cli claude_audit [--source tokeneconomizer] [--last 0]
+.venv\Scripts\python.exe -m core.py.tools.cli claude_audit [--source tokeneconomizer] [--program codex] [--last 0]
 .venv\Scripts\python.exe -m core.py.tools.cli claude_audit --show 12
 ```
 
@@ -133,7 +133,10 @@ Every `claude` CLI call made by these hooks and by TokenEconomizer is recorded i
 - If the record cannot be written, the call does not run (the loop guard or a plugin install then does nothing).
 - The log holds prompts, code and command output in **plain text**, is never rotated and is part of the backup export.
   The web Logs page shows it, with input and output hidden until you tick "show prompts".
-- Not recorded: Codex, other plugins' hooks, `claude` that you start yourself, and calls from before this log.
+- For `codex`, the prompt passed as an argument is stored as input; usage comes from its JSON events, the model only
+  from `-m`, and there is no price estimate.
+- Not recorded: other plugins' hooks, `claude` or `codex` that you start yourself, other agent CLIs the plugin can
+  use (Copilot, Pi and so on), and calls from before this log.
 - A TokenEconomizer update can stop the patch from fitting. A session then starts with a "NOT audited" warning and
   `run.bat doctor` reports it; those plugin calls go unrecorded until the patch is updated.
 

@@ -77,3 +77,30 @@ def test_viewer_lists_filters_and_shows_one_call(tmp_path, capsys):
     claude_audit.main(["--show", "2"], log)
     assert "secret b" in capsys.readouterr().out
     assert claude_audit.main(["--show", "9"], log) == 1
+
+
+def test_codex_call_keeps_prompt_out_of_the_command_and_reads_events(tmp_path, monkeypatch):
+    log = _log(tmp_path)
+    events = "\n".join(json.dumps(e) for e in (
+        {"type": "thread.started", "thread_id": "t1"},
+        {"type": "item.completed", "item": {"type": "agent_message", "text": "hi"}},
+        {"type": "turn.completed", "usage": {"input_tokens": 7}}))
+    prompt = "judge this\n" + "x" * 300
+    env = {"OPENAI_API_KEY": "sk-secret", "OPENAI_BASE_URL": "https://proxy.example/v1"}
+    claude_audit.run(["C:/bin/codex.exe", "exec", "--json", "-m", "gpt-x", prompt], source="s", purpose="p", log=log,
+                     env=env, runner=lambda a, **k: subprocess.CompletedProcess(a, 0, events, ""))
+    call = log.calls()[0]
+    assert call["program"] == "codex" and call["input"] == prompt and call["argv"][-1] == "<in input>"
+    assert call["ok"] and call["usage"] == {"input_tokens": 7} and call["models"] == ["gpt-x"]
+    assert call["cli_session"] == "t1" and call["endpoint"] == "proxy.example" and call["api_key_set"]
+    assert "sk-secret" not in (tmp_path / "calls.jsonl").read_text(encoding="utf-8")
+    claude_audit.run(["node", "codex.js", "features", "list"], source="s", purpose="q", log=log, program="codex",
+                     runner=lambda a, **k: subprocess.CompletedProcess(a, 0, "", ""))
+    assert log.calls()[1]["program"] == "codex" and log.calls()[1]["endpoint"] == "default"
+
+
+def test_failed_codex_turn_is_not_ok(tmp_path):
+    log = _log(tmp_path)
+    claude_audit.run(["codex", "exec", "--json", "hi"], source="s", purpose="p", log=log,
+                     runner=lambda a, **k: subprocess.CompletedProcess(a, 0, json.dumps({"type": "turn.failed"}), ""))
+    assert log.calls()[0]["ok"] is False
