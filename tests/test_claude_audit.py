@@ -104,3 +104,12 @@ def test_failed_codex_turn_is_not_ok(tmp_path):
     claude_audit.run(["codex", "exec", "--json", "hi"], source="s", purpose="p", log=log,
                      runner=lambda a, **k: subprocess.CompletedProcess(a, 0, json.dumps({"type": "turn.failed"}), ""))
     assert log.calls()[0]["ok"] is False
+
+
+def test_short_codex_prompt_is_stored_as_input_like_a_claude_one(tmp_path):
+    log = _log(tmp_path)
+    claude_audit.begin(["codex", "exec", "--json", "-s", "read-only", "say OK"], source="s", purpose="p", log=log)
+    claude_audit.begin(["codex", "features", "list"], source="s", purpose="q", log=log)
+    first, second = log.calls()
+    assert first["input"] == "say OK" and first["argv"][-1] == "<in input>" and first["input_chars"] == 6
+    assert second["input"] is None and second["argv"] == ["codex", "features", "list"]

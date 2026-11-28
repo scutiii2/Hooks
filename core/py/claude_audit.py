@@ -179,6 +179,9 @@ def begin(argv: list, *, source: str, purpose: str, input=None, cwd=None, env=No
     prompt = _text(input)
     if prompt is None:  # `codex exec` takes the prompt as an argument: keep it with the input, not the command
         moved = [a for a in shown[1:] if len(a) > MAX_ARGUMENT or "\n" in a]
+        if program == "codex" and "exec" in shown and not shown[-1].startswith("-") and shown[-1] != "exec":
+            moved.append(shown[-1])  # the prompt is the last argument, however short
+        moved = list(dict.fromkeys(moved))
         if moved:
             prompt = "\n".join(moved)
             shown = [shown[0]] + ["<in input>" if a in moved else a for a in shown[1:]]
