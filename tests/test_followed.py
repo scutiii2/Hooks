@@ -40,6 +40,28 @@ def test_followed_payloads():
             log_followed.main()
 
 
+def test_codex_logs_each_skill_file_a_command_reads(tmp_path):
+    from core.py import training_log
+    from core.py.tools import log_followed
+
+    named = tmp_path / ".agents" / "skills" / "folder-name"
+    named.mkdir(parents=True)
+    (named / "SKILL.md").write_text("---\nname: header-name\n---\n", encoding="utf-8")
+    command = ("Get-Content .agents/skills/folder-name/SKILL.md; "
+               "cat 'C:\\gone\\plugins\\cache\\m\\p\\1.0\\skills\\other\\SKILL.md'; cat .agents/skills/folder-name/SKILL.md")
+    payload = {"session_id": "s", "tool_name": "Bash", "cwd": str(tmp_path), "tool_input": {"command": command}}
+    path = tmp_path / "followed.jsonl"
+    with patch.object(training_log.followed_log, "path", str(path)), \
+            patch("sys.argv", ["log_followed.py", "--host", "codex"]):
+        for body in [payload, {**payload, "tool_input": {"command": "rg x .agents/skills/*/SKILL.md"}},
+                     {**payload, "tool_name": "Skill"}]:
+            with patch("sys.stdin", io.StringIO(json.dumps(body))):
+                log_followed.main()
+    records = [json.loads(line) for line in path.read_text().splitlines()]
+    assert [(r["target"], r["host"], r["tool"]) for r in records] == [
+        ("header-name", "codex", "Skill"), ("other", "codex", "Skill")]
+
+
 def test_manage_hooks_idempotence():
     from core.py.tools import manage_hooks
 

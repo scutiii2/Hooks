@@ -23,7 +23,7 @@ def test_fresh_claude_install_has_all_hooks_and_the_markdown_filter(tmp_path):
 def test_fresh_codex_install_also_cleans_temp_folders(tmp_path):
     path = tmp_path / "h.json"
     m.add(str(path), "codex")
-    assert "session_temp_cleanup.py" in _scripts(path)
+    assert {"session_temp_cleanup.py", "noise-filter-posttooluse.js", "run_hook.py"} <= set(_scripts(path))
 
 
 def test_hook_with_another_node_or_python_path_counts_as_installed(tmp_path):

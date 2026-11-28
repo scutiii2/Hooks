@@ -18,7 +18,7 @@ from datetime import datetime
 from ..paths import DATA, data_path
 from ..training_log import JsonlLog, followed_log
 from .calibrate import load
-from .watch_decisions import matching_decision
+from .watch_decisions import codex_tracked_since, matching_decision, trackable
 
 DAY = 86400
 
@@ -42,9 +42,8 @@ def p95(values: list[float]) -> int:
 
 
 def followed_split(records: list[dict], actions: list[dict]) -> tuple[list[dict], list[dict]]:
-    """(followed, ignored) among `use` decisions with a session (Codex has no Skill call to match)."""
-    used = [{**d, "router": "SKILL"} for d in records
-            if d.get("decision") == "use" and d.get("session_id") and d.get("host") != "codex"]
+    """(followed, ignored) among `use` decisions with a session. Pass only `trackable` decisions."""
+    used = [{**d, "router": "SKILL"} for d in records if d.get("decision") == "use" and d.get("session_id")]
     pending, followed = list(used), []
     for action in sorted(actions, key=lambda a: a["timestamp"]):
         match = matching_decision(action, pending)
@@ -95,13 +94,19 @@ def outcome_class(word) -> str:
     return "bad" if word in BAD or word.startswith(("fail", "error")) else "ok" if word in GOOD else "warn"
 
 
+def followable_logs() -> tuple[list[dict], list[dict]]:
+    """(skill decisions that a follow record could match, follow records)."""
+    actions = followed_log.read_all(with_backup=True)
+    since = codex_tracked_since(actions)
+    return [d for d in load(data_path("skill_router", "decisions.jsonl"), "SKILL") if trackable(d, since)], actions
+
+
 def stats(days: int = 1, now: float | None = None) -> dict:
     """Numbers for the web Overview and Health pages: per hook over the last `days` (and the `days` before it), plus the follow rate."""
     now = time.time() if now is None else now
     start, before = now - days * DAY, now - 2 * days * DAY
     inside = lambda rows, a, b: [r for r in rows if a <= r.get("timestamp", 0) < b]
-    decisions = load(data_path("skill_router", "decisions.jsonl"), "SKILL")
-    actions = followed_log.read_all(with_backup=True)
+    decisions, actions = followable_logs()
     hooks, all_ms, prev_runs = [], [], 0
     for hook in sorted(os.listdir(DATA)) if os.path.isdir(DATA) else []:
         path = data_path(hook, "runs.jsonl")
@@ -132,8 +137,7 @@ def build(argv: list[str], now: float | None = None) -> list[str]:
     now = time.time() if now is None else now
     cols = periods(argv, now)
     only = argv[argv.index("--hook") + 1] if "--hook" in argv else None
-    decisions = load(data_path("skill_router", "decisions.jsonl"), "SKILL")
-    actions = followed_log.read_all(with_backup=True)
+    decisions, actions = followable_logs()
     lines = []
     if "--skills" in argv:
         for label, start, end in cols:

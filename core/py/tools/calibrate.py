@@ -8,7 +8,7 @@ a higher threshold would drop mostly-ignored suggestions, not whether a lower on
 import sys
 
 from ..training_log import JsonlLog, failure_log, followed_log, skill_router_log
-from .watch_decisions import matching_decision
+from .watch_decisions import codex_tracked_since, matching_decision, trackable
 
 BUCKETS = [(60, 69), (70, 79), (80, 89), (90, 100)]
 # Last decision logged under the old Laya threshold (25); the logs were relabelled "jev" afterwards,
@@ -22,8 +22,9 @@ def load(log_path: str, router: str) -> list[dict]:
 
 
 def report(router: str, decisions: list[dict], actions: list[dict], since: float):
+    codex_since = codex_tracked_since(actions)
     used = [d for d in decisions
-            if d.get("decision") == "use" and d.get("session_id") and d.get("host") != "codex"
+            if d.get("decision") == "use" and d.get("session_id") and trackable(d, codex_since)
             and d["timestamp"] > since]
     print(f"\n{router}: {len(used)} use decisions with a session")
     for low, high in BUCKETS:

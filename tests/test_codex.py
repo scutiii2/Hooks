@@ -24,8 +24,9 @@ def test_codex_install_is_idempotent_and_keeps_other_hooks(tmp_path, capsys):
     assert other in added["hooks"]["SessionStart"][0]["hooks"] and added["hooks"]["Stop"] == original["hooks"]["Stop"]
     assert sum("coding-rules-inject.js" in c for c in _commands(path, "SessionStart")) == 1
     assert any("hooks.skill_router.hook --host codex" in c for c in _commands(path, "UserPromptSubmit"))
-    assert all("log_followed" not in c and "noise" not in c
-               for e in added["hooks"] for c in _commands(path, e))
+    after = _commands(path, "PostToolUse")
+    assert any("log_followed --host codex" in c for c in after)
+    assert any("noise-filter-posttooluse.js" in c for c in after)
     manage_hooks.add(str(path), "codex")
     assert json.loads(path.read_text()) == added
     manage_hooks.remove(str(path), "codex")
@@ -102,18 +103,23 @@ def test_skill_hook_claude_tag_is_unchanged(runs_dir):
     assert "host" not in record
 
 
-def test_codex_decisions_are_never_ignored_or_followed():
+def test_codex_decisions_count_only_since_codex_skill_loads_are_logged():
     import time
     from core.py.tools import web
-    from core.py.tools.watch_decisions import PendingDecisions
+    from core.py.tools.watch_decisions import PendingDecisions, codex_tracked_since
 
     now = time.time()
-    use = {"decision": "use", "session_id": "s", "predicted_skill": "pdf", "timestamp": now - 500}
-    pending = PendingDecisions()
-    pending.add({**use, "host": "codex"})
+    use = {"decision": "use", "session_id": "s", "predicted_skill": "pdf", "timestamp": now - 500, "host": "codex"}
+    load = {"timestamp": now - 490, "session_id": "s", "tool": "Skill", "target": "pdf", "host": "codex"}
+    old = {**use, "timestamp": now - 5000}
+    since = codex_tracked_since([load])
+    assert codex_tracked_since([]) == float("inf")
+    pending = PendingDecisions(codex_since=since)
+    pending.add(old)
     pending.add(use)
-    assert len(pending.decisions) == 1 and "host" not in pending.decisions[0]
-    records = [{**use, "host": "codex"}, dict(use)]
-    with patch.object(web, "tail", return_value=[]), patch("os.path.exists", return_value=True):
-        web.add_status(records, "skill_router/decisions.jsonl")
-    assert "status" not in records[0] and records[1]["status"] == "ignored?"
+    assert pending.decisions == [use]
+    for actions, expected in [([], [None, None]), ([load], [None, "followed"])]:
+        records = [dict(old), dict(use)]
+        with patch.object(web, "tail", return_value=actions), patch("os.path.exists", return_value=True):
+            web.add_status(records, "skill_router/decisions.jsonl")
+        assert [r.get("status") for r in records] == expected

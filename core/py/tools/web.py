@@ -20,7 +20,7 @@ from ..paths import DATA, ROOT
 from ..training_log import followed_log
 from . import report, skills_sync, transfer
 from .cli import COMMANDS, resolve as resolve_command
-from .watch_decisions import IGNORE_AFTER_SECONDS, matching_decision
+from .watch_decisions import IGNORE_AFTER_SECONDS, codex_tracked_since, matching_decision, trackable
 
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web.html")
 NAME = re.compile(r"[\w-]+")
@@ -72,17 +72,19 @@ def add_status(records: list[dict], file: str):
     """Mark each `use` decision followed / pending / ignored? from the followed log, when it exists."""
     if not file.endswith("decisions.jsonl") or not os.path.exists(followed_log.path):
         return
-    used = [{**r, "router": "SKILL"} for r in records if r.get("decision") == "use" and r.get("session_id")
-            and r.get("host") != "codex"]  # Codex has no Skill tool call to match
+    actions = sorted(tail(followed_log.path, MAX_ROWS), key=lambda a: a["timestamp"])
+    since = codex_tracked_since(actions)
+    used = [{**r, "router": "SKILL"} for r in records
+            if r.get("decision") == "use" and r.get("session_id") and trackable(r, since)]
     pending, followed = list(used), set()
-    for action in sorted(tail(followed_log.path, MAX_ROWS), key=lambda a: a["timestamp"]):
+    for action in actions:
         match = matching_decision(action, pending)
         if match is not None:
             pending.remove(match)
             followed.add(match["timestamp"])
     now = time.time()
     for r in records:
-        if r.get("decision") == "use" and r.get("session_id") and r.get("host") != "codex":
+        if r.get("decision") == "use" and r.get("session_id") and trackable(r, since):
             r["status"] = ("followed" if r["timestamp"] in followed
                            else "pending" if now - r["timestamp"] < IGNORE_AFTER_SECONDS else "ignored?")
 

@@ -21,6 +21,7 @@ RESET, DIM, GREEN, YELLOW, CYAN, RED = "\033[0m", "\033[2m", "\033[32m", "\033[3
 ANSI = re.compile(r"\033\[[0-9;]*m")
 POLL_SECONDS = 0.3
 IGNORE_AFTER_SECONDS = 90
+FOLLOW_WINDOW_SECONDS = 300  # a skill loaded later than this does not count for a suggestion
 
 
 class LogTail:
@@ -53,6 +54,17 @@ class LogTail:
         return records
 
 
+def codex_tracked_since(actions: list[dict]) -> float:
+    """From when Codex suggestions can be matched: just before the first Codex follow record, so suggestions logged
+    before that hook ran never count as ignored."""
+    return min((a["timestamp"] - FOLLOW_WINDOW_SECONDS for a in actions if a.get("host") == "codex"),
+               default=float("inf"))
+
+
+def trackable(decision: dict, codex_since: float) -> bool:
+    return decision.get("host") != "codex" or decision.get("timestamp", 0) >= codex_since
+
+
 def matching_decision(action: dict, decisions: list[dict]) -> dict | None:
     session = action.get("session_id")
     if not session:
@@ -63,7 +75,7 @@ def matching_decision(action: dict, decisions: list[dict]) -> dict | None:
     candidates = [r for r in decisions
                   if r.get("router") == "SKILL" and r.get("decision") == "use"
                   and r.get("session_id") == session
-                  and 0 <= action["timestamp"] - r["timestamp"] <= 300]
+                  and 0 <= action["timestamp"] - r["timestamp"] <= FOLLOW_WINDOW_SECONDS]
     # The oldest suggestion this action satisfies: one action settles one decision, so a newer unrelated
     # suggestion cannot hide it and make it expire as "ignored?".
     matches = [r for r in candidates
@@ -78,13 +90,13 @@ def is_followed(action: dict, decisions: list[dict]) -> bool:
 class PendingDecisions:
     """Live suggestions waiting for an action; no I/O or sleeping."""
 
-    def __init__(self, clock=time.time):
+    def __init__(self, clock=time.time, codex_since: float = float("inf")):
         self.clock = clock
+        self.codex_since = codex_since
         self.decisions = []
 
     def add(self, decision: dict):
-        # Codex has no Skill tool call to follow, so its suggestions can never be matched.
-        if decision.get("session_id") and decision.get("decision") == "use" and decision.get("host") != "codex":
+        if decision.get("session_id") and decision.get("decision") == "use" and trackable(decision, self.codex_since):
             self.decisions.append(decision)
 
     def resolve(self, action: dict):
@@ -150,7 +162,8 @@ def main(argv: list[str]) -> int:
     decisions = [r for records in initial for r in records if r["router"] != "FOLLOW"]
     backlog = sorted((r for records in initial for r in (records[-last:] if last > 0 else [])),
                      key=lambda r: r["timestamp"])
-    pending, follow_off_notice = PendingDecisions(), False
+    codex_since = codex_tracked_since([r for r in initial[1]])
+    pending, follow_off_notice = PendingDecisions(codex_since=codex_since), False
     try:
         while True:
             width = shutil.get_terminal_size((120, 20)).columns
@@ -162,6 +175,7 @@ def main(argv: list[str]) -> int:
             backlog = []
             for record in fresh:
                 if record["router"] == "FOLLOW":
+                    pending.codex_since = min(pending.codex_since, codex_tracked_since([record]))
                     pending.resolve(record)
                 elif record.get("session_id") and record.get("decision") == "use":
                     if follow_enabled:
@@ -175,7 +189,8 @@ def main(argv: list[str]) -> int:
                 for record in pending.expired():
                     print(format_ignored(record, width), flush=True)
             else:
-                pending = PendingDecisions()  # An unobserved interval cannot prove an ignored suggestion.
+                # An unobserved interval cannot prove an ignored suggestion.
+                pending = PendingDecisions(codex_since=pending.codex_since)
             decisions = [r for r in decisions if r["timestamp"] >= time.time() - 300]
             time.sleep(POLL_SECONDS)
     except KeyboardInterrupt:
