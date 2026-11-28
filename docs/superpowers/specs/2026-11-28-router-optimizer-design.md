@@ -158,6 +158,22 @@ call is recorded instead, for all Claude CLI use in these hooks and in TokenEcon
   `ANTHROPIC_BASE_URL` other than `https://api.anthropic.com` blocks the call; privacy rules run again before rows
   are sent.
 
+## Claude and Codex parity
+
+Added 2026-11-28. It replaces "the Codex catalog" under "Out of scope", and every "Claude" above that names the
+labeling or editing agent now means the chosen agent.
+
+- `--host claude|codex` (every command) picks whose logged rows and skill catalog are tuned. Codex files are
+  `.data/skill_router/opt-codex/` and `.memory/skill_router/opt_labels_codex.jsonl`.
+- `label claude|codex` and `optimize --agent claude|codex` pick the CLI. Both use `AgentClient` (`client.py`): the
+  same call cap (`--max-agent-calls`), retries, key removal, endpoint check and audit.
+- Claude: as in section 2. Codex: `codex exec --json --ephemeral -s read-only --skip-git-repo-check
+  --ignore-user-config --ignore-rules --output-schema <file>`, tools and hooks disabled, prompt on stdin, model from
+  the user's config unless `--model`. A reply that used a tool is refused.
+- `apply --host codex` writes `codex_description_overrides`, which the router applies to the Codex catalog.
+  `skill_min_confidence` stays one map for both hosts, and `apply` says so when it changes.
+- The Codex sample can be smaller than 200 / 100 / 60 when the log holds fewer eligible Codex rows.
+
 ## Errors
 
 - A missing step (no sample, no labels, no key) ends with one line that names the command to run.

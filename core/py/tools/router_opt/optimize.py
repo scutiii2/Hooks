@@ -1,9 +1,9 @@
-"""Stage 2: Claude proposes bounded description edits; only a higher selection score keeps them."""
+"""Stage 2: an agent proposes bounded description edits; only a higher selection score keeps them."""
 import json
 from dataclasses import dataclass
 
 from ...privacy import is_private
-from .claude import CallBlocked
+from .client import CallBlocked
 from .replay import CallCapReached
 from .scoring import Floors, accepted, outcomes, score, suggestion
 from .store import OptError
@@ -72,7 +72,7 @@ class Optimizer:
         for row in sorted(rows, key=lambda r: -r["weight"]):
             got = suggestion(results[row["id"]]["skill"], results[row["id"]]["confidence"], self.floors)
             expected = self.labels[row["id"]]
-            if got not in accepted(expected) and not is_private(row["text"]):  # errors go to Claude
+            if got not in accepted(expected) and not is_private(row["text"]):  # errors go to the agent
                 wrong.append({"message": row["text"], "expected": expected, "got": got})
         return wrong[:MAX_ERRORS]
 

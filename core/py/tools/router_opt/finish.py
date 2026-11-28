@@ -36,9 +36,12 @@ def run_test(store, rows: list, user_labels: dict, replayer, catalog: list, curr
 
 def apply_proposal(store, config_path: str, ask=input, out=print) -> bool:
     proposal = store.proposal()
+    # Descriptions are per host (the catalogs differ); the floors are one map the router uses for both.
+    key = "description_overrides" if store.host == "claude" else f"{store.host}_description_overrides"
     with open(config_path, encoding="utf-8") as f:
         before = json.load(f)
-    after = {**before, **{k: proposal[k] for k in ("skill_min_confidence", "description_overrides")}}
+    after = {**before, "skill_min_confidence": proposal["skill_min_confidence"],
+             key: proposal["description_overrides"]}
 
     def lines(data):
         return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").splitlines(keepends=True)
@@ -48,6 +51,8 @@ def apply_proposal(store, config_path: str, ask=input, out=print) -> bool:
         out("No change.")
         return False
     out(diff)
+    if before.get("skill_min_confidence") != after["skill_min_confidence"]:
+        out("Note: confidence floors are shared, so this changes suggestions in both Claude and Codex.")
     if ask("Write config.json? [y/N] ").strip().lower() != "y":
         out("Nothing written.")
         return False

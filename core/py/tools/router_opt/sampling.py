@@ -17,12 +17,12 @@ def canonical(name: str, names: set) -> str:
     return twins[0] if len(twins) == 1 else name
 
 
-def eligible(log_rows: list[dict], names: set, max_chars: int) -> list[dict]:
-    """Claude-host rows the hook would still send, one per prompt text (the latest wins)."""
+def eligible(log_rows: list[dict], names: set, max_chars: int, host: str = "claude") -> list[dict]:
+    """One host's rows that the hook would still send, one per prompt text (the latest wins)."""
     latest = {}
     for row in sorted(log_rows, key=lambda r: r["timestamp"]):
         text = row.get("input_text") or ""
-        if row.get("host", "claude") != "claude" or skip_reason(text, "", max_chars):
+        if row.get("host", "claude") != host or skip_reason(text, "", max_chars):
             continue
         latest[text] = {
             "id": row["timestamp"],
@@ -72,9 +72,10 @@ def stratified(pool: list[dict], split: str, size: int, floors: Floors, rng: ran
             for name, rows in taken.items() for row in rows]
 
 
-def build_sample(log_rows: list[dict], names: set, floors: Floors, max_chars: int, seed: int = 0) -> list[dict]:
+def build_sample(log_rows: list[dict], names: set, floors: Floors, max_chars: int, seed: int = 0,
+                 host: str = "claude") -> list[dict]:
     rng = random.Random(seed)
-    rows = eligible(log_rows, names, max_chars)
+    rows = eligible(log_rows, names, max_chars, host)
     if not rows:
         return []
     splits = split_sessions(rows, rng)

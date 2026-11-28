@@ -99,11 +99,16 @@ router sends to Jev. A change is kept only when the score on a separate selectio
 .venv\Scripts\python.exe -m core.py.tools.cli router_opt apply
 ```
 
-- **Privacy:** sampled prompts go to Claude (labels and edits) and again to Jev (replay).
-- **Cost:** `optimize` and `test` make paid Jev calls (cap 8000 per run); `label claude` and `optimize` use your
-  Claude plan.
-- **Claude calls** run without asking, at most 40 per command (`--max-claude-calls`); each one is recorded (see
-  [Claude and Codex call audit](#claude-and-codex-call-audit)).
+- **Claude and Codex:** the commands above tune Claude. Add `--host codex` to each one to tune the router for Codex
+  (its logged prompts and skill catalog, with separate sample, labels and proposal). `label codex` labels with the
+  Codex CLI; `optimize --agent claude|codex` picks who proposes edits (default: the host).
+- **Privacy:** sampled prompts go to Claude or OpenAI (labels and edits) and again to Jev (replay).
+- **Cost:** `optimize` and `test` make paid Jev calls (cap 8000 per run); labels and edits use your Claude or
+  ChatGPT plan.
+- **Agent calls** run without asking, at most 40 per command (`--max-agent-calls`); each one is recorded (see
+  [Claude and Codex call audit](#claude-and-codex-call-audit)). Codex runs read-only, without tools, hooks, user
+  config or saved session, and an answer is refused if it used a tool.
+- `apply` writes `description_overrides` or `codex_description_overrides`; the confidence floors are shared by both.
 - **Labeling:** when more than one skill fits, type them comma separated (`1,2` or names). Add a skill only if
   suggesting it alone would be right.
 - **Score:** correct suggestion (any accepted skill) +1, wrong suggestion -2, none 0.
@@ -118,7 +123,7 @@ Every `claude` and `codex` CLI call made by these hooks and by TokenEconomizer i
 
 | Source | Calls |
 |---|---|
-| `router_opt` | labeling and description edits |
+| `router_opt` | `claude -p` and `codex exec` for labeling and description edits |
 | `te_patch` | `claude plugin ...` and `codex plugin ...` (marketplace and plugin commands) |
 | `tokeneconomizer` | loop-guard judge and redirect, micro-skills proposer, `claude --help`, `toolprune refresh-catalog` and `measure`; `codex exec`, `features list` and `debug prompt-input` (through the `claude-audit*.patch` files) |
 

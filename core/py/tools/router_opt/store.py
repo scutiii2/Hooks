@@ -21,15 +21,18 @@ def write_json(path: str, data):
 
 
 class OptStore:
-    def __init__(self, data_dir: str | None = None, memory_dir: str | None = None):
-        self.data = data_dir or os.path.join(paths.DATA, "skill_router", "opt")
+    def __init__(self, data_dir: str | None = None, memory_dir: str | None = None, host: str = "claude"):
+        """Each router host (whose prompts and catalog are tuned) has its own files."""
+        self.host = host
+        suffix = "" if host == "claude" else f"-{host}"
+        self.data = data_dir or os.path.join(paths.DATA, "skill_router", "opt" + suffix)
         memory = memory_dir or os.path.join(paths.MEMORY, "skill_router")
         self.catalog_path = os.path.join(self.data, "catalog.json")
         self.sample_path = os.path.join(self.data, "sample.jsonl")
         self.proposal_path = os.path.join(self.data, "proposal.json")
         self.report_path = os.path.join(self.data, "test_report.json")
         self.cache = JsonlLog(os.path.join(self.data, "cache.jsonl"))
-        self.labels = JsonlLog(os.path.join(memory, "opt_labels.jsonl"))
+        self.labels = JsonlLog(os.path.join(memory, f"opt_labels{suffix.replace('-', '_')}.jsonl"))
 
     @staticmethod
     def _require(path: str, step: str):

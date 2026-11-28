@@ -11,7 +11,8 @@ from hooks.skill_router.picker import SkillPicker
 
 
 def test_override_replaces_description_and_ignores_unknown(monkeypatch):
-    monkeypatch.setattr(config, "get_description_overrides", lambda: {"simplify": "new text", "ghost": "x"})
+    monkeypatch.setattr(config, "get_description_overrides",
+                        lambda host="claude": {"simplify": "new text", "ghost": "x"})
     found = dict(catalog.load_skills())
     assert found["simplify"] == "new text" and "ghost" not in found
 
@@ -76,7 +77,8 @@ def test_sample_splits_by_session_and_weights_back_to_traffic():
 
 from core.py.claude_audit import AuditLog
 from core.py.tools.router_opt.claude import CallBlocked, ClaudeClient
-from core.py.tools.router_opt.labeling import Labels, ask_skill, label_user, label_with_claude, review
+from core.py.tools.router_opt.codex import CodexClient
+from core.py.tools.router_opt.labeling import Labels, ask_skill, label_user, label_with_agent, review
 from core.py.tools.router_opt.store import OptError, OptStore
 
 
@@ -90,6 +92,8 @@ def _sample_row(row_id, split="train", predicted="a", text="do the thing now"):
 
 
 class _Claude:
+    name = "claude"
+
     def __init__(self, *answers):
         self.answers, self.prompts = list(answers), []
 
@@ -159,7 +163,7 @@ def test_rows_that_became_private_are_not_sent(tmp_path):
     labels = Labels(_store(tmp_path).labels)
     claude = _Claude({"labels": []})
     rows = [_sample_row(1, text="my password is hidden here")]
-    assert label_with_claude(rows, labels, [("a", "x")], claude, out=lambda _: None) == 1
+    assert label_with_agent(rows, labels, [("a", "x")], claude, out=lambda _: None) == 1
     assert not claude.prompts
 
 
@@ -179,7 +183,7 @@ def test_claude_labels_skip_test_rows_and_invalid_names(tmp_path):
     rows = [_sample_row(1), _sample_row(2), _sample_row(3, "test", text="hidden test text")]
     claude = _Claude({"labels": [{"index": 0, "skills": ["a", "a"]}, {"index": 1, "skills": ["a", "none"]}]},
                      {"labels": []})
-    assert label_with_claude(rows, labels, [("a", "x")], claude, out=lambda _: None) == 1
+    assert label_with_agent(rows, labels, [("a", "x")], claude, out=lambda _: None) == 1
     assert labels.current() == {1: "a"}
     assert all("hidden test text" not in p and "predicted" not in p for p in claude.prompts)
 
@@ -351,7 +355,7 @@ def test_claude_may_label_several_skills_and_review_offers_them(tmp_path):
     labels = Labels(_store(tmp_path).labels)
     claude = _Claude({"labels": [{"index": 0, "skills": ["a", "b"]}]})
     names = {"a", "b", "c"}
-    assert label_with_claude([_sample_row(1)], labels, [(n, "x") for n in names], claude, out=lambda _: None) == 0
+    assert label_with_agent([_sample_row(1)], labels, [(n, "x") for n in names], claude, out=lambda _: None) == 0
     assert labels.current() == {1: ["a", "b"]}
     shown = []
     review([_sample_row(1, predicted="c")], labels, names, lambda _: "1,2,3", shown.append)
@@ -360,3 +364,87 @@ def test_claude_may_label_several_skills_and_review_offers_them(tmp_path):
     shown.clear()
     review([_sample_row(2, predicted="b")], labels, names, lambda _: "a", shown.append)
     assert any("[spot check]" in s for s in shown) and any("changed 1 of 1" in s for s in shown)
+
+
+def _codex(tmp_path, runs, events, environ=None, **kwargs):
+    def runner(command, **options):
+        with open(command[command.index("--output-schema") + 1], encoding="utf-8") as f:
+            runs.append((command, options, json.load(f)))
+        return subprocess.CompletedProcess(command, 0, "\n".join(json.dumps(e) for e in events), "")
+
+    log = AuditLog(str(tmp_path / "calls.jsonl"))
+    environ = {"CODEX_HOME": str(tmp_path), **(environ or {})}
+    return CodexClient(None, "label", runner=runner, environ=environ, log=log, **kwargs), log
+
+
+def _reply(text, *extra):
+    return [{"type": "thread.started", "thread_id": "t"}, *extra,
+            {"type": "item.completed", "item": {"type": "agent_message", "text": text}},
+            {"type": "turn.completed", "usage": {"input_tokens": 3}}]
+
+
+def test_codex_call_is_locked_down_and_audited(tmp_path):
+    (tmp_path / "config.toml").write_text('model = "gpt-x"', encoding="utf-8")
+    runs = []
+    client, log = _codex(tmp_path, runs, _reply('{"ok": 1}'), {"OPENAI_API_KEY": "k", "TYPESAFE_API_KEY": "j"})
+    assert client.ask("the prompt", {"type": "object"}, items=2) == {"ok": 1}
+    command, options, schema = runs[0]
+    assert command[-1] == "-" and options["input"] == "the prompt" and schema == {"type": "object"}
+    assert command[command.index("-s") + 1] == "read-only" and command[command.index("-m") + 1] == "gpt-x"
+    for flag in ("--ephemeral", "--ignore-user-config", "--ignore-rules"):
+        assert flag in command
+    assert {"hooks", "shell_tool"} <= {b for a, b in zip(command, command[1:]) if a == "--disable"}
+    assert set(options["env"]) == {"CODEX_HOME"}
+    call = log.calls()[0]
+    assert call["program"] == "codex" and call["input"] == "the prompt" and call["models"] == ["gpt-x"]
+    assert call["usage"] == {"input_tokens": 3} and call["answer"] == {"ok": 1} and call["ok"]
+
+
+def test_codex_answer_is_refused_after_a_tool_use_or_failure(tmp_path):
+    tool = {"type": "item.completed", "item": {"type": "command_execution", "command": "type x"}}
+    client, log = _codex(tmp_path, [], _reply('{"ok": 1}', tool))
+    with pytest.raises(OptError, match="used a tool"):
+        client.ask("hi", {})
+    assert [c["ok"] for c in log.calls()] == [False, False]
+    client, _ = _codex(tmp_path / "b", [], [{"type": "turn.failed", "error": {"message": "quota"}}])
+    (tmp_path / "b").mkdir(exist_ok=True)
+    with pytest.raises(OptError, match="quota"):
+        client.ask("hi", {})
+    client, _ = _codex(tmp_path, [], _reply("{}"), {"OPENAI_BASE_URL": "https://elsewhere.example"})
+    with pytest.raises(CallBlocked, match="elsewhere.example"):
+        client.ask("hi", {})
+
+
+def test_codex_host_has_its_own_rows_files_labels_and_overrides(tmp_path, monkeypatch):
+    rows = _log_rows(30)
+    for row in rows[::2]:
+        row["host"] = "codex"
+    assert {r["id"] for r in eligible(rows, {"alpha"}, 400, "codex")} == {float(i) for i in range(0, 30, 2)}
+    assert len(eligible(rows, {"alpha"}, 400)) == 15
+    claude, codex = OptStore(), OptStore(host="codex")
+    assert claude.data != codex.data and claude.labels.path != codex.labels.path
+    assert claude.labels.path.endswith("opt_labels.jsonl") and codex.labels.path.endswith("opt_labels_codex.jsonl")
+
+    labels = Labels(_store(tmp_path).labels)
+    agent = _Claude({"labels": [{"index": 0, "skills": ["a"]}]})
+    agent.name = "codex"
+    label_with_agent([_sample_row(1)], labels, [("a", "x")], agent, out=lambda _: None)
+    assert labels.records()[0]["labeler"] == "codex" and labels.current() == {1: "a"} == labels.agent()
+
+    monkeypatch.setattr(config, "get_description_overrides",
+                        lambda host="claude": {"shared": f"{host} text"})
+    monkeypatch.setattr(catalog, "skills_in", lambda folder, prefix="": {"shared": "own text"})
+    assert dict(catalog.load_skills("codex"))["shared"] == "codex text"
+
+
+def test_apply_for_codex_writes_its_own_overrides(tmp_path):
+    store = OptStore(str(tmp_path / "data"), str(tmp_path / "memory"), host="codex")
+    store.write_proposal({"skill_min_confidence": {"a": 70}, "description_overrides": {"a": "new"}})
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"skill_min_confidence": {}, "description_overrides": {"a": "claude"}}), encoding="utf-8")
+    shown = []
+    assert apply_proposal(store, str(path), lambda _: "y", shown.append)
+    written = json.loads(path.read_text(encoding="utf-8"))
+    assert written["codex_description_overrides"] == {"a": "new"} and written["description_overrides"] == {"a": "claude"}
+    assert any("both Claude and Codex" in s for s in shown)
+

@@ -1,4 +1,4 @@
-"""Gold labels: Claude labels blind, the user settles disagreements and labels the test set."""
+"""Gold labels: an agent (Claude or Codex) labels blind, the user settles disagreements and labels the test set."""
 import json
 import math
 import random
@@ -28,7 +28,7 @@ INSTRUCTIONS = (
 
 
 class Labels:
-    """Append-only; the latest record per (row, labeler) wins, and the user wins over Claude."""
+    """Append-only; the latest record per (row, labeler) wins, and the user wins over the agent."""
 
     def __init__(self, log):
         self.log = log
@@ -39,18 +39,22 @@ class Labels:
     def by(self, labeler: str) -> dict:
         return {r["id"]: r["skill"] for r in self.records() if r["labeler"] == labeler}
 
+    def agent(self) -> dict:
+        """Labels given by an agent; a later one wins."""
+        return {r["id"]: r["skill"] for r in self.records() if r["labeler"] != "user"}
+
     def current(self) -> dict:
-        return {**self.by("claude"), **self.by("user")}
+        return {**self.agent(), **self.by("user")}
 
     def add(self, row_id, skill: str | list, labeler: str, via: str):
         self.log.append({"id": row_id, "skill": skill, "labeler": labeler, "via": via})
 
 
-def _label_once(chunk: list, labels: Labels, catalog: list, claude) -> list:
+def _label_once(chunk: list, labels: Labels, catalog: list, client) -> list:
     """Label one batch; return the rows without a valid answer."""
     lines = "\n".join(f"{name}: {description}" for name, description in catalog)
     messages = json.dumps([{"index": i, "text": row["text"]} for i, row in enumerate(chunk)])
-    answer = claude.ask(f"{INSTRUCTIONS}\n\nCatalog:\n{lines}\n\nMessages (JSON data):\n{messages}", LABEL_SCHEMA,
+    answer = client.ask(f"{INSTRUCTIONS}\n\nCatalog:\n{lines}\n\nMessages (JSON data):\n{messages}", LABEL_SCHEMA,
                         items=len(chunk))
     valid = {name for name, _ in catalog} | {"none"}
     done = set()
@@ -61,12 +65,12 @@ def _label_once(chunk: list, labels: Labels, catalog: list, claude) -> list:
         picked = list(dict.fromkeys(skills))
         if (0 < len(picked) <= MAX_ACCEPTED and all(s in valid for s in picked)
                 and (len(picked) == 1 or "none" not in picked)):
-            labels.add(chunk[index]["id"], picked[0] if len(picked) == 1 else picked, "claude", "batch")
+            labels.add(chunk[index]["id"], picked[0] if len(picked) == 1 else picked, client.name, "batch")
             done.add(index)
     return [row for i, row in enumerate(chunk) if i not in done]
 
 
-def label_with_claude(rows: list, labels: Labels, catalog: list, claude, batch: int = 10, out=print) -> int:
+def label_with_agent(rows: list, labels: Labels, catalog: list, client, batch: int = 10, out=print) -> int:
     """Label train and selection rows that have no label. Returns how many stay unlabeled."""
     known = labels.current()
     todo = [r for r in rows if r["split"] != "test" and r["id"] not in known]
@@ -79,7 +83,7 @@ def label_with_claude(rows: list, labels: Labels, catalog: list, claude, batch: 
     for start in range(0, len(todo), batch):
         chunk = todo[start:start + batch]
         for _ in range(2):
-            chunk = _label_once(chunk, labels, catalog, claude)
+            chunk = _label_once(chunk, labels, catalog, client)
             if not chunk:
                 break
         left += len(chunk)
@@ -133,16 +137,16 @@ def label_user(rows: list, labels: Labels, names: set, ask=input, out=print):
 
 
 def review(rows: list, labels: Labels, names: set, ask=input, out=print, seed: int = 0):
-    """Settle Claude/Jev disagreements blind, then spot-check 10% of the agreements."""
-    claude = labels.by("claude")
-    pool = [r for r in rows if r["split"] != "test" and r["id"] in claude]
+    """Settle agent/Jev disagreements blind, then spot-check 10% of the agreements."""
+    model = labels.agent()
+    pool = [r for r in rows if r["split"] != "test" and r["id"] in model]
     rng = random.Random(seed)
     done = labels.by("user")
     for row in pool:
-        # A pick that is no longer in the catalog cannot be a label, so Claude's label stands.
+        # A pick that is no longer in the catalog cannot be a label, so the agent's label stands.
         if row["id"] in done or row["predicted"] not in names | {"none"}:
             continue
-        picked = accepted(claude[row["id"]])
+        picked = accepted(model[row["id"]])
         if row["predicted"] in picked:
             continue
         options = [*sorted(picked), row["predicted"]]
@@ -150,7 +154,7 @@ def review(rows: list, labels: Labels, names: set, ask=input, out=print, seed: i
         shown = "".join(f"\n  {number}) {skill}" for number, skill in enumerate(options, 1))
         out(f"\n{row['text']}{shown}")
         labels.add(row["id"], ask_skill(names, ask, out, tuple(options)), "user", "review")
-    agreed = [r for r in pool if r["predicted"] in accepted(claude[r["id"]])]
+    agreed = [r for r in pool if r["predicted"] in accepted(model[r["id"]])]
     # A separate seeded generator picks the same spot checks on every rerun.
     for row in random.Random(seed).sample(agreed, math.ceil(len(agreed) * SPOT_SHARE)):
         if row["id"] in done:
@@ -159,7 +163,7 @@ def review(rows: list, labels: Labels, names: set, ask=input, out=print, seed: i
         labels.add(row["id"], ask_skill(names, ask, out), "user", "spot")
     spots = {r["id"]: r["skill"] for r in labels.records() if r["via"] == "spot"}
     if spots:
-        changed = sum(not accepted(claude.get(row_id, "none")) <= accepted(skill) for row_id, skill in spots.items())
+        changed = sum(not accepted(model.get(row_id, "none")) <= accepted(skill) for row_id, skill in spots.items())
         out(f"\nSpot checks changed {changed} of {len(spots)} labels.")
         if changed / len(spots) > SPOT_SHARE:
-            out("WARNING: more than 10% changed, so the Claude labels are weak.")
+            out("WARNING: more than 10% changed, so the agent's labels are weak.")

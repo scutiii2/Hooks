@@ -14,5 +14,6 @@
     "anthropic-skills:docs": 85,
     "caveman:caveman-explore": 85
   },
-  "description_overrides": {}
+  "description_overrides": {},
+  "codex_description_overrides": {}
 }

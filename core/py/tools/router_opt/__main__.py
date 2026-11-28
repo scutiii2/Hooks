@@ -1,6 +1,9 @@
 """Command line for the skill router optimizer.
 
-    python -m core.py.tools.router_opt sample|label claude|label user|review|tune|optimize|test|apply
+    python -m core.py.tools.router_opt sample|label claude|codex|user|review|tune|optimize|test|apply
+
+Every command takes --host claude|codex: whose logged prompts and skill catalog are tuned (default claude).
+`label claude|codex` and `optimize --agent` choose the CLI that labels and proposes edits.
 """
 import argparse
 import os
@@ -13,8 +16,10 @@ from ... import config, paths
 from ...env_load import load_env
 from ...training_log import skill_router_log
 from .claude import ClaudeClient
+from .client import AgentClient
+from .codex import CodexClient
 from .finish import apply_proposal, run_test
-from .labeling import Labels, label_user, label_with_claude, review
+from .labeling import Labels, label_user, label_with_agent, review
 from .optimize import MAX_EDITS, Optimizer
 from .replay import CachedAsk, CallCapReached, Replayer
 from .sampling import build_sample
@@ -23,37 +28,45 @@ from .store import OptError, OptStore
 from .tuning import tune
 
 CONFIG_PATH = os.path.join(paths.HOOKS, "skill_router", "config.json")
+AGENTS = {"claude": ClaudeClient, "codex": CodexClient}
+HOSTS = ("claude", "codex")
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="router_opt", description="Tune the skill router.")
     commands = parser.add_subparsers(dest="command", required=True)
-    sample = commands.add_parser("sample", help="pick prompts from the decision log")
+    shared = argparse.ArgumentParser(add_help=False)
+    shared.add_argument("--host", choices=HOSTS, default="claude", help="whose router prompts and catalog")
+
+    def command(name: str, purpose: str) -> argparse.ArgumentParser:
+        return commands.add_parser(name, help=purpose, parents=[shared])
+
+    sample = command("sample", "pick prompts from the decision log")
     sample.add_argument("--cwd", default=os.path.dirname(paths.ROOT), help="folder whose skills form the catalog")
     sample.add_argument("--seed", type=int, default=0)
     sample.add_argument("--force", action="store_true")
-    label = commands.add_parser("label", help="label the sample")
-    label.add_argument("who", choices=("claude", "user"))
-    label.add_argument("--model", default="sonnet")
-    commands.add_parser("review", help="settle disagreements and spot-check")
-    commands.add_parser("tune", help="stage 1: per-skill floors")
-    optimize = commands.add_parser("optimize", help="stage 2: descriptions")
+    label = command("label", "label the sample")
+    label.add_argument("who", choices=(*AGENTS, "user"))
+    command("review", "settle disagreements and spot-check")
+    command("tune", "stage 1: per-skill floors")
+    optimize = command("optimize", "stage 2: descriptions")
+    optimize.add_argument("--agent", choices=tuple(AGENTS), help="who proposes edits (default: the host)")
     optimize.add_argument("--rounds", type=int, default=8)
-    optimize.add_argument("--model", default="sonnet")
     optimize.add_argument("--dry-run", action="store_true")
-    test = commands.add_parser("test", help="score the test set once")
+    test = command("test", "score the test set once")
     test.add_argument("--again", action="store_true")
-    for command in (optimize, test):
-        command.add_argument("--max-calls", type=int, default=8000)
-        command.add_argument("--fresh", action="store_true", help="ignore cached Jev answers")
-    for command in (label, optimize):
-        command.add_argument("--max-claude-calls", type=int, default=40)
-    commands.add_parser("apply", help="write the proposal to config.json")
+    for sub in (optimize, test):
+        sub.add_argument("--max-calls", type=int, default=8000)
+        sub.add_argument("--fresh", action="store_true", help="ignore cached Jev answers")
+    for sub in (label, optimize):
+        sub.add_argument("--model", help="default: sonnet for claude, the config model for codex")
+        sub.add_argument("--max-agent-calls", type=int, default=40)
+    command("apply", "write the proposal to config.json")
     return parser
 
 
-def _claude(args, purpose: str) -> ClaudeClient:
-    return ClaudeClient(args.model, purpose, max_calls=args.max_claude_calls)
+def _agent(name: str, args, purpose: str) -> AgentClient:
+    return AGENTS[name](args.model, purpose, max_calls=args.max_agent_calls)
 
 
 def _floors(per_skill: dict | None = None) -> Floors:
@@ -79,16 +92,16 @@ def cmd_sample(store: OptStore, args):
     previous = os.getcwd()
     os.chdir(args.cwd)
     try:
-        skills = SkillPicker(skills=skill_catalog.load_skills("claude")).skills
+        skills = SkillPicker(skills=skill_catalog.load_skills(args.host)).skills
     finally:
         os.chdir(previous)
     rows = build_sample(skill_router_log.read_all(with_backup=True), {n for n, _ in skills}, _floors(),
-                        config.get_skip_prompt_chars(), args.seed)
+                        config.get_skip_prompt_chars(), args.seed, args.host)
     if not rows:
         raise OptError("No eligible rows in the decision log.")
     store.write_sample(rows, skills)
     counts = ", ".join(f"{name} {len(_split(rows, name))}" for name in ("train", "selection", "test"))
-    print(f"Sampled {counts}. Catalog: {len(skills)} skills. Next: router_opt label claude")
+    print(f"Sampled {counts}. Catalog: {len(skills)} skills. Next: router_opt label {args.host} --host {args.host}")
 
 
 def cmd_label(store: OptStore, args):
@@ -96,8 +109,8 @@ def cmd_label(store: OptStore, args):
     if args.who == "user":
         label_user(rows, labels, {n for n, _ in catalog})
         return
-    left = label_with_claude(rows, labels, catalog, _claude(args, "label"))
-    print(f"Done, {left} rows left unlabeled. Next: router_opt review")
+    left = label_with_agent(rows, labels, catalog, _agent(args.who, args, "label"))
+    print(f"Done, {left} rows left unlabeled. Next: router_opt review --host {args.host}")
 
 
 def cmd_review(store: OptStore, args):
@@ -110,13 +123,13 @@ def cmd_tune(store: OptStore, args):
     usable = [r for r in rows if r["predicted"] in known]
     train, selection = (outcomes(_split(usable, name), labels) for name in ("train", "selection"))
     if not train or not selection:
-        raise OptError("No labeled train or selection rows. Run: router_opt label claude")
+        raise OptError("No labeled train or selection rows. Run: router_opt label claude|codex (same --host)")
     before = _floors()
     after = tune(train, selection, before)
     old = store.proposal() if os.path.exists(store.proposal_path) else {}
     scores = {"selection_before": score(selection, before).points, "selection_after": score(selection, after).points}
     store.write_proposal({"skill_min_confidence": after.per_skill,
-                          "description_overrides": config.get_description_overrides(),
+                          "description_overrides": config.get_description_overrides(args.host),
                           "rejected": old.get("rejected", []), "stage1": scores})
     changed = {s: after.for_skill(s) for s in set(before.per_skill) | set(after.per_skill)
                if before.for_skill(s) != after.for_skill(s)}
@@ -129,7 +142,7 @@ def cmd_optimize(store: OptStore, args):
     labels = Labels(store.labels).current()
     train, selection = ([r for r in _split(rows, name) if r["id"] in labels] for name in ("train", "selection"))
     if not train or not selection:
-        raise OptError("No labeled train or selection rows. Run: router_opt label claude")
+        raise OptError("No labeled train or selection rows. Run: router_opt label claude|codex (same --host)")
     if args.dry_run:
         per_prompt = Replayer(None, config.get_skill_picker_batch_size()).calls_per_prompt(len(catalog))
         baseline = per_prompt * (len(train) + len(selection))
@@ -137,7 +150,7 @@ def cmd_optimize(store: OptStore, args):
         print(f"Jev calls, estimate: baseline up to {baseline}, worst case {worst}, cap {args.max_calls}.")
         return
     replayer = _replayer(store, args)
-    optimizer = Optimizer(replayer, _claude(args, "optimize"), labels,
+    optimizer = Optimizer(replayer, _agent(args.agent or args.host, args, "optimize"), labels,
                           _floors(proposal["skill_min_confidence"]), catalog)
 
     def keep(overrides, rejected):
@@ -155,7 +168,7 @@ def cmd_optimize(store: OptStore, args):
 def cmd_test(store: OptStore, args):
     rows, catalog, proposal = store.sample(), store.catalog(), store.proposal()
     run_test(store, rows, Labels(store.labels).by("user"), _replayer(store, args), catalog,
-             (_floors(), config.get_description_overrides()),
+             (_floors(), config.get_description_overrides(args.host)),
              (_floors(proposal["skill_min_confidence"]), proposal["description_overrides"]), args.again)
 
 
@@ -169,7 +182,7 @@ def main(argv: list[str] | None = None, store: OptStore | None = None) -> int:
         sys.stdout.reconfigure(errors="replace")  # logged prompts can hold characters the console cannot show
     handler = globals()[f"cmd_{args.command}"]
     try:
-        handler(store or OptStore(), args)
+        handler(store or OptStore(host=args.host), args)
     except (OptError, CallCapReached) as e:
         print(e)
         return 1

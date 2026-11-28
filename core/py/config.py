@@ -14,6 +14,7 @@ DEFAULTS = {
     "skill_picker_batch_size": 20,
     "skill_min_confidence": {},
     "description_overrides": {},
+    "codex_description_overrides": {},
     "skip_prompt_chars": 400,
 }
 
@@ -39,9 +40,10 @@ def get_skill_min_confidence() -> dict[str, int]:
     return {k: int(v) for k, v in _read_config("skill_router")["skill_min_confidence"].items()}
 
 
-def get_description_overrides() -> dict[str, str]:
+def get_description_overrides(host: str = "claude") -> dict[str, str]:
     """Router-side descriptions that replace a skill's own line (written by `router_opt apply`)."""
-    return {k: str(v) for k, v in _read_config("skill_router")["description_overrides"].items()}
+    key = "description_overrides" if host == "claude" else f"{host}_description_overrides"
+    return {k: str(v) for k, v in _read_config("skill_router")[key].items()}
 
 
 def get_skip_prompt_chars() -> int:

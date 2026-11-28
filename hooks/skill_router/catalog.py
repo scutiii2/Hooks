@@ -91,7 +91,7 @@ def load_skills(host: str = "claude") -> list[tuple[str, str]]:
             found.update(skills_in(skills_dir))
         found.update(skills_in(os.path.join(os.path.expanduser("~"), ".agents", "skills")))
         found.update(_skills_up_the_tree(os.path.join(".agents", "skills")))
-        return list(found.items())
+        return list(with_overrides(found, config.get_description_overrides("codex")).items())
     found = dict(BUILTINS)
     for name, path in installed_plugins().items():
         found.update(skills_in(os.path.join(path, "skills"), f"{name}:"))
