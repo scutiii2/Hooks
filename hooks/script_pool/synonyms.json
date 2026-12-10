@@ -1,0 +1,6 @@
+{
+  "delete": ["remove"],
+  "duplicate": ["dup", "dedupe"],
+  "rename": ["move"],
+  "search": ["locate"]
+}

@@ -1,5 +1,6 @@
 """The shared record of `claude` CLI calls: offline, temp folders, no real CLI."""
 import json
+import os
 import subprocess
 import threading
 
@@ -113,3 +114,17 @@ def test_short_codex_prompt_is_stored_as_input_like_a_claude_one(tmp_path):
     first, second = log.calls()
     assert first["input"] == "say OK" and first["argv"][-1] == "<in input>" and first["input_chars"] == 6
     assert second["input"] is None and second["argv"] == ["codex", "features", "list"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="console windows are a Windows matter")
+def test_captured_call_opens_no_window(tmp_path, monkeypatch):
+    seen = {}
+
+    def fake_run(argv, **kwargs):
+        seen.update(kwargs)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(claude_audit.subprocess, "run", fake_run)
+    claude_audit.run(["claude", "--help"], source="t", purpose="t", runner=fake_run, capture_output=True,
+                     log=claude_audit.AuditLog(str(tmp_path / "calls.jsonl")))
+    assert seen["creationflags"] == subprocess.CREATE_NO_WINDOW

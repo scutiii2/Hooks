@@ -13,11 +13,11 @@ def test_fresh_claude_install_has_all_hooks_and_the_markdown_filter(tmp_path):
     path = tmp_path / "s.json"
     m.add(str(path), "claude")
     assert _scripts(path) == sorted(["noise-filter-pretooluse.js", "te_patch.py", "session_temp_cleanup.py", "coding-rules-inject.js",
-                                     "source_of_truth.py", "hide_plugin_windows.py", "run_hook.py", "source_of_truth.py", "run_hook.py"])
+                                     "source_of_truth.py", "hide_plugin_windows.py", "run_hook.py", "source_of_truth.py", "run_hook.py"] + ["run_hook.py"] * 4)
     edit = next(g for g in json.loads(path.read_text())["hooks"]["PostToolUse"] if g["matcher"] == "Write|Edit|MultiEdit")
     assert edit["hooks"][0]["if"] == "Edit(**/*.md)"
     m.add(str(path), "claude")  # second run adds nothing
-    assert len(_scripts(path)) == 9
+    assert len(_scripts(path)) == 13
 
 
 def test_fresh_codex_install_also_cleans_temp_folders(tmp_path):

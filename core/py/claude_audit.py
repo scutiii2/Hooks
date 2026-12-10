@@ -205,6 +205,9 @@ def run(argv: list, *, source: str, purpose: str, runner=subprocess.run, log: Au
     """`subprocess.run` with a record before and after. Errors are recorded and raised unchanged."""
     call = begin(argv, source=source, purpose=purpose, input=kwargs.get("input"), cwd=kwargs.get("cwd"),
                  env=kwargs.get("env"), log=log, program=program, timeout_s=kwargs.get("timeout"))
+    # TokenEconomizer calls from a detached process: without this flag Windows opens a console window per call
+    if os.name == "nt" and runner is subprocess.run and (kwargs.get("capture_output") or "stdout" in kwargs):
+        kwargs.setdefault("creationflags", subprocess.CREATE_NO_WINDOW)
     try:
         done = runner(argv, **kwargs)
     except BaseException as e:  # timeout and Ctrl+C included

@@ -74,6 +74,10 @@ GROUPS = {
             _claude([f"{ROOT}/hooks/source_of_truth/source_of_truth.py"], 10),
             _claude([f"{ROOT}/hooks/hide_plugin_windows/hide_plugin_windows.py"], 10, "Hiding plugin hook windows...")]),
         ("UserPromptSubmit", "*", [_claude([RUN_HOOK, "hooks.skill_router.hook"], 10)]),
+        ("SessionStart", None, [_claude([RUN_HOOK, "hooks.script_pool.hook"], 3)]),
+        ("UserPromptSubmit", "*", [_claude([RUN_HOOK, "hooks.script_pool.hook"], 3)]),
+        ("PostToolUse", "Write|Edit|MultiEdit|Bash|PowerShell", [_claude([RUN_HOOK, "hooks.script_pool.hook"], 3)]),
+        ("PostToolUseFailure", "Bash|PowerShell", [_claude([RUN_HOOK, "hooks.script_pool.hook"], 3)]),
         # `if`: only a markdown file (CLAUDE.md, AGENTS.md, SKILL.md) can start a link or move, so skip the rest.
         ("PostToolUse", "Write|Edit|MultiEdit", [_claude([f"{ROOT}/hooks/source_of_truth/source_of_truth.py"], 10, only="Edit(**/*.md)")]),
         ("PostToolUse", "Skill", [_claude([RUN_HOOK, "core.py.tools.log_followed"], 5)]),
@@ -87,6 +91,9 @@ GROUPS = {
             _codex(CODEX_PYTHON, f"{ROOT}/hooks/source_of_truth/source_of_truth.py", timeout=10),
             _codex(CODEX_PYTHON, f"{ROOT}/hooks/session_temp_cleanup/session_temp_cleanup.py", "--host", "codex", timeout=30)]),
         ("UserPromptSubmit", None, [_codex(CODEX_PYTHON, RUN_HOOK, "hooks.skill_router.hook", "--host", "codex", timeout=10)]),
+        ("SessionStart", None, [_codex(CODEX_PYTHON, RUN_HOOK, "hooks.script_pool.hook", "--host", "codex", timeout=3)]),
+        ("UserPromptSubmit", None, [_codex(CODEX_PYTHON, RUN_HOOK, "hooks.script_pool.hook", "--host", "codex", timeout=3)]),
+        ("PostToolUse", "apply_patch|Bash", [_codex(CODEX_PYTHON, RUN_HOOK, "hooks.script_pool.hook", "--host", "codex", timeout=3)]),
         ("PostToolUse", "apply_patch|Bash", [_codex(CODEX_PYTHON, f"{ROOT}/hooks/source_of_truth/source_of_truth.py", timeout=10)]),
         ("PostToolUse", "Bash", [
             _codex(CODEX_PYTHON, RUN_HOOK, "core.py.tools.log_followed", "--host", "codex", timeout=5)]),

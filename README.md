@@ -6,6 +6,20 @@ My Claude Code hooks in one repo. Five hooks live under `hooks/` (see "Project l
 
 It classifies with **Jev** (remote, paid, via TypeSafe's own API). The router never blocks a message — any failure, timeout, or low confidence just falls back to normal behavior, as if the router wasn't there.
 
+## Shared script pool
+
+Claude Code and Codex share this repo’s untracked `.scripts/` folder from any project.
+Save flat UTF-8 `.py`, `.ps1`, `.sh`, or `.js` files with `purpose:`, `usage:`, `tags:`, and
+`keywords:` in comments or a docstring within the first 15 lines. Use comma-separated
+tags and keywords. Tags can be `any`, a project folder name, or `git`, `python`, `pnpm`,
+`node`, or `docker` to require a matching project marker.
+
+From any project, run `python "<Hooks path>/hooks/script_pool/find.py" duplicate files`.
+Add `--cwd DIR` to search for another project or `--limit N` to change the default of
+three. Search uses the local `.scripts/index.db` SQLite FTS index. CLI misses go to
+`.data/script_pool/runs.jsonl` for edits to `hooks/script_pool/synonyms.json`. Run scripts
+read-only by default and require `--apply` for writes or deletes.
+
 ## How it works
 
 Claude Code's `UserPromptSubmit` hook can't replace a response or pick a model outright — it can only inject extra context or block a prompt. So the actual flow is:
