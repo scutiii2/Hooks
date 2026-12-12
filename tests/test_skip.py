@@ -1,16 +1,16 @@
-from core.py.hook_io import should_skip
+from core.py.hook_io import skip_reason
 from core.py.privacy import is_private
 
 
 def test_short_real_prompts_are_routed():
-    assert not should_skip("Write a poem")
-    assert not should_skip("Fix the bug")
+    assert skip_reason("Write a poem") is None
+    assert skip_reason("Fix the bug") is None
 
 
 def test_context_replies_are_skipped():
-    assert should_skip("yes")
-    assert should_skip("ok do it")
-    assert should_skip("")
+    assert skip_reason("yes")
+    assert skip_reason("ok do it")
+    assert skip_reason("")
 
 
 def test_identifier_is_not_a_key():

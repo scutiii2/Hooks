@@ -30,11 +30,6 @@ def skip_reason(prompt: str, cwd: str = "", max_chars: int = 0) -> str | None:
     return None
 
 
-def should_skip(prompt: str, cwd: str = "") -> bool:
-    """Prompts never sent to the classifier: empty, short replies that only make sense in context, private."""
-    return skip_reason(prompt, cwd) is not None
-
-
 def read_payload() -> tuple[dict, str]:
     """Returns (hook payload, prompt text)."""
     payload = json.loads(sys.stdin.read().lstrip("﻿"))  # a BOM broke one run

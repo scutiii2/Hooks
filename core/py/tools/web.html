@@ -397,8 +397,6 @@
   .roots li .btn { margin-left:auto; }
 
   /* ---------- backup ---------- */
-  .drop { border:1.5px dashed var(--line-2); border-radius:var(--r-md); padding:22px; text-align:center; color:var(--ink-3); background:var(--sunken); }
-  .drop b { color:var(--ink); }
   .inline { display:flex; gap:8px; }
   .inline .field { min-width:0; }
   .contents { display:flex; gap:10px; }
@@ -435,7 +433,8 @@
     :is(#p-logs, #p-skills, #p-backup, #p-health) :is(.btn, .tabs2 button, .combo-btn) { min-height:44px; }
     :is(#p-logs, #p-skills, #p-backup, #p-health) :is(.field, .search input, .combo-search input) { font-size:16px; }
   }
-  @media (prefers-reduced-motion: no-preference) { .page:not([hidden]) { animation:fade .25s ease-out; } @keyframes fade { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:none; } } }
+  .page:not([hidden]) { animation:fade .25s ease-out; }
+  @keyframes fade { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:none; } }
   /* Logs and Skills: the table card fills what is left of the window, both ways */
   @media (min-width: 761px) {
     #p-logs, #p-skills { height:100vh; display:flex; flex-direction:column; }

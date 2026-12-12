@@ -276,12 +276,12 @@ def test_builtins_check_is_due_monthly():
 
 
 def test_skip_rules():
-    from core.py.hook_io import should_skip
+    from core.py.hook_io import skip_reason
 
     for text in ["", "  ", "yes do that please now ok", "go ahead", "fix .env now please"]:
-        assert should_skip(text), text
+        assert skip_reason(text), text
     for text in ["write a long detailed report please", "yes do that please now and then some more"]:
-        assert not should_skip(text), text
+        assert skip_reason(text) is None, text
 
 
 def test_calibrate_load_reads_rotated_backup():

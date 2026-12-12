@@ -185,6 +185,7 @@ This adds the hooks below to `~/.codex/hooks.json` (`--host codex remove` takes 
 | `skill_router` | yes: `--host codex`. Its catalog is `.agents/skills` (project and `~/.agents`) plus the skills of Codex plugins. The tag tells Codex to use `$skill`, so no global protocol file is needed |
 | `noise_filter` | no: Codex accepts a command rewrite only together with an auto-approval and runs `pwsh.exe` on Windows. Replacing the result afterwards (tried 2026-11-28 in a real session) does not reach commands run by Codex's code mode: the script still got the full output |
 | followed-tracking | yes, differently: Codex has no Skill tool, so a shell command that names a `skills/.../SKILL.md` counts as loading that skill (a skill loaded another way is missed). Codex suggestions count as `followed` / `ignored?` only from the first such record on |
+| `script_pool` | yes: SessionStart, UserPromptSubmit, and after `apply_patch` / Bash. Codex has no failure event, so a failed run is read from the output header (not checked in a live session) |
 | `hide_plugin_windows` | no: Codex trusts a hook by its content, so rewrapping plugin hooks would switch them off until you review them again after each plugin update |
 
 The command strings were checked to run in bash, cmd and PowerShell, and the stdin and stdout fields follow Codex's hook documentation (`prompt`, `tool_name`, `hookSpecificOutput.additionalContext`). The run logs show `coding_rules`, `source_of_truth`, `token_economizer_patch`, `session_temp_cleanup` and `skill_router` running under Codex. Followed-tracking was checked in a real Codex session on 2026-11-28.
@@ -206,7 +207,7 @@ On Windows, double-click `web.vbs` after the first setup to open a loading page 
 
 - **Overview**: 24-hour numbers (runs, skill follow rate, median time, failures), a hook activity table with OK, skipped, and failed counts and a failure filter, plus the command console (Ctrl+K filters it). The console offers the commands the CLI offers (`skill_router`, `skill_pick`, `te_patch`, `source_of_truth`, `calibrate`, `export`, `settings`), each with an arguments box and a Run button; the output shows under the card. A command stops after 120 seconds and gets no keyboard input. `web` (this server), `watch` (live terminal view) and `label` (interactive review) run from the terminal with the CLI.
 - **Review** (`core/py/tools/router_opt/web_review.py`): labels the router optimizer's rows, for Claude or Codex. The Review set asks about the agents' disagreements first, then spot checks, then rows where Jev differs (optional: unanswered ones keep the agents' label). The Test set shows the prompt only. Options show each skill's description and never say who picked them; search adds any other skill; keys `1`-`9`, `N`, `Enter`, `S` and `P` work. It shows logged prompts as soon as you open it.
-- **Backup**: export `.data/` and `.memory/` as one `hooks-backup-<time>.zip` in a folder (Browse button), or with a password as an encrypted `.hbk`. Import takes a backup file or a folder (newest backup in it; an older plain `data/` + `memory/` copy also works), overwrites same-named files and keeps the rest. With the `cryptography` package installed (`run.bat setup` offers it) the `.hbk` is AES-256-GCM with a scrypt key; without it, a stdlib-only format is used (scrypt key, HMAC-SHA256 counter-mode cipher, HMAC tag checked before decrypting), which is home-built. Both open on any device that has `cryptography`; a GCM file cannot be opened without it. Details in `core/py/tools/transfer.py`.
+- **Backup**: export `.data/`, `.memory/` and `.scripts/` (the script pool, without its search index) as one `hooks-backup-<time>.zip` in a folder (Browse button), or with a password as an encrypted `.hbk`. Import takes a backup file or a folder (newest backup in it; an older plain `data/` + `memory/` copy also works), overwrites same-named files and keeps the rest. With the `cryptography` package installed (`run.bat setup` offers it) the `.hbk` is AES-256-GCM with a scrypt key; without it, a stdlib-only format is used (scrypt key, HMAC-SHA256 counter-mode cipher, HMAC tag checked before decrypting), which is home-built. Both open on any device that has `cryptography`; a GCM file cannot be opened without it. Details in `core/py/tools/transfer.py`.
 - **Health**: the `doctor` check (with a Fix button for what is missing) and the `report` of runs, speed and follow rate, without opening a terminal.
 - **Skills & plugins** (`core/py/tools/skills_sync.py`): lists the global skills (real folders in the workspace `.agents/skills`, linked from `~/.claude/skills` and `~/.codex/skills`) and the plugins of both tools. Actions, each with a plan you confirm first:
   - **Sync**: adds the missing link where a skill exists in only one tool; a real folder in one tool is moved into the store and linked from both. A project skill linked only into Codex is left alone (use Make global). Plugins: Add to Claude / Add to Codex copies the entry and its git marketplace to the other tool's config (local marketplaces are refused).
@@ -230,7 +231,7 @@ core/                   # shared code, one folder per language; both write the s
 │   ├── training_log.py, runlog.py    # append-only JSONL logs (rotated at 10 MB); one runs.jsonl line per hook run
 │   ├── hook_io.py, privacy.py        # payload in, tag out, skip rules
 │   ├── toggle_cli.py, run_hook.py    # shared toggle CLI; runs a hook from any working folder
-│   └── tools/                        # manage_hooks, watch_decisions, web (+ web.html), calibrate, report, doctor, label_review, export_training_data, log_followed
+│   └── tools/                        # manage_hooks, watch_decisions, web (+ web.html, web-loading.html), calibrate, report, doctor, label_review, export_training_data, log_followed, skills_sync, transfer, router_opt/
 └── js/                 # for the Node hooks: paths.js, log.js, runlog.js (same data folders and log format as py; tests/test_js_core.py checks the log agrees)
 hooks/
 ├── skill_router/       # skill picker: catalog, built-ins, picker, hook, state, toggle, config.json
@@ -254,6 +255,7 @@ CLAUDE.md, AGENTS.md    # agent instructions (CLAUDE.md adds the skill router pr
 |---|---|
 | `.data/<hook>/` | what a hook creates: `state.json`, `stats.json`, `decisions.jsonl`, `runs.jsonl` (every run: event, folder, outcome, duration; no prompt text); `.data/core/` has the shared `followed.jsonl` and `failures.jsonl` |
 | `.memory/` | what improves a hook: `core/labeled.jsonl`, the reviewed examples (`label_review`) |
+| `.scripts/` | the shared script pool and its search index (`hooks/script_pool`); part of the backup export |
 | `.venv/` | the Python environment the hooks run with |
 
 ### Config and env
