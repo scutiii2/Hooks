@@ -5,18 +5,55 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Opening Hooks Web</title>
   <style>
-    :root { color-scheme:light dark; font:16px/1.5 "Segoe UI", system-ui, sans-serif; }
-    body { margin:0; background:light-dark(#f6f6f7, #131412); color:light-dark(#1c1c1f, #e9e8e2); }
-    main { display:grid; align-content:center; justify-items:center; min-height:100dvh; padding:24px; box-sizing:border-box; text-align:center; }
-    h1 { margin:0; font-size:clamp(24px, 4vw, 32px); line-height:1.2; }
-    p { margin:8px 0 0; color:light-dark(#55555c, #a9aaa0); }
-    a { color:light-dark(#2f6b55, #72c19d); text-underline-offset:3px; }
+    :root {
+      color-scheme:light dark; font:16px/1.5 "Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+      --bg:light-dark(#f6f6f7, #131412); --ink:light-dark(#1c1c1f, #e9e8e2); --ink-2:light-dark(#55555c, #a9aaa0);
+      --line:light-dark(#d1d1d6, #3a3c36); --accent:light-dark(#2f6b55, #72c19d);
+      --ease:cubic-bezier(.2, .8, .2, 1);
+    }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:var(--ink); -webkit-font-smoothing:antialiased; }
+    main { display:grid; align-content:center; justify-items:center; gap:6px; min-height:100dvh; padding:24px; text-align:center;
+           transition:opacity .3s var(--ease), transform .3s var(--ease); }
+    main.leaving { opacity:0; transform:scale(.98); }
+
+    /* the mark: the app's hook icon drawn in, with a ring that breathes out from it */
+    .mark { position:relative; width:72px; height:72px; margin-bottom:14px; animation:rise .5s var(--ease) both; }
+    .mark::before, .mark::after { content:""; position:absolute; inset:0; border:1.5px solid var(--accent); border-radius:20px;
+                                  opacity:0; animation:ring 2.4s var(--ease) infinite; }
+    .mark::after { animation-delay:1.2s; }
+    .tile { position:absolute; inset:0; display:grid; place-items:center; border-radius:20px; background:var(--ink); color:var(--bg); }
+    .tile svg { width:34px; height:34px; fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; }
+    .tile path { stroke-dasharray:1; stroke-dashoffset:1; animation:draw .9s var(--ease) .25s forwards; }
+    .tile path + path { animation-delay:.75s; }
+
+    h1 { margin:0; font-size:clamp(24px, 4vw, 30px); line-height:1.2; letter-spacing:-.01em; animation:rise .5s var(--ease) .1s both; }
+    .sub { margin:0; color:var(--ink-2); font-size:14px; animation:rise .5s var(--ease) .15s both; }
+
+    /* thin track with a segment that runs across it while the server starts */
+    .track { position:relative; width:160px; height:3px; margin:22px 0 10px; overflow:hidden; border-radius:3px; background:var(--line);
+             animation:rise .5s var(--ease) .2s both; }
+    .track i { position:absolute; top:0; bottom:0; left:0; width:40%; border-radius:3px; background:var(--accent);
+               animation:run 1.3s var(--ease) infinite; }
+    #startup-status { margin:0; min-height:1.5em; color:var(--ink-2); font-size:14px; animation:rise .5s var(--ease) .25s both; }
+    #startup-link { margin:6px 0 0; }
+    a { color:var(--accent); text-underline-offset:3px; }
     a:focus-visible { outline:2px solid currentColor; outline-offset:4px; }
+
+    @keyframes rise { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
+    @keyframes draw { to { stroke-dashoffset:0; } }
+    @keyframes ring { 0% { opacity:.55; transform:scale(1); } 70%, 100% { opacity:0; transform:scale(1.55); } }
+    @keyframes run { from { transform:translateX(-100%); } to { transform:translateX(250%); } }
   </style>
 </head>
 <body>
-  <main>
+  <main id="splash">
+    <div class="mark" aria-hidden="true">
+      <div class="tile"><svg viewBox="0 0 24 24"><path pathLength="1" d="M15 3v9a5 5 0 0 1-10 0v-1"/><path pathLength="1" d="m3 13 2-2 2 2"/></svg></div>
+    </div>
     <h1>Opening Hooks Web</h1>
+    <p class="sub">local control panel</p>
+    <div class="track" aria-hidden="true"><i></i></div>
     <p id="startup-status" role="status">Please wait while Hooks Web starts.</p>
     <p id="startup-link" hidden><a href="http://127.0.0.1:8765/">Open Hooks Web</a></p>
     <noscript><p><a href="http://127.0.0.1:8765/">Open Hooks Web</a> once it’s ready.</p></noscript>
@@ -35,6 +72,7 @@
         if (Date.now() - started >= 30000) {
           status.textContent = "Hooks Web hasn’t responded yet. Try opening it directly or run web.vbs again.";
           document.querySelector("#startup-link").hidden = false;
+          document.querySelector(".track").hidden = true;
           return;
         }
         setTimeout(checkReady, 750);
@@ -42,7 +80,9 @@
       image.onerror = retry;
       image.onload = () => {
         clearTimeout(timeout);
-        location.replace(destination);
+        status.textContent = "Ready.";
+        document.querySelector("#splash").classList.add("leaving");
+        setTimeout(() => location.replace(destination), 300);
       };
       image.src = new URL("hooks-web-ready.svg", destination).href + "?t=" + Date.now();
     }
