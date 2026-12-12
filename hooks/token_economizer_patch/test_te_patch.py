@@ -138,6 +138,7 @@ def _drive(monkeypatch, host, known, fail_first_add=False):
         return True
 
     monkeypatch.setattr(te_patch, "run", fake)
+    monkeypatch.setattr(te_patch, "find", lambda p: p)  # install() stops early when the CLI is not on PATH, as on CI
     monkeypatch.setattr(type(host), "has_marketplace", lambda self: known)
     return calls
 

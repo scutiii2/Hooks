@@ -1,5 +1,6 @@
 """Frontmatter parsing, picker threshold, hook fail-open, and the hidden launcher."""
 import io
+import os
 import sys
 from unittest.mock import patch
 
@@ -67,6 +68,7 @@ def test_hooks_fail_open_on_bad_stdin(module):
     assert out.getvalue() == ""
 
 
+@pytest.mark.skipif(os.name != "nt", reason="run_hidden.py passes a Windows process flag")
 def test_run_hidden_relays_stdin_stdout_and_exit_code():
     import subprocess
     from core.py import paths
