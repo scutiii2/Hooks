@@ -1,6 +1,6 @@
 # Hooks
 
-My Claude Code hooks in one repo. Five hooks live under `hooks/` (see "Project layout"); the big one is the opt-in skill router, **OFF by default**:
+My Claude Code and Codex hooks in one repo. Eight hooks live under `hooks/` (see "Project layout"); the big one is the opt-in skill router, **OFF by default**:
 
 - **Skill router** — classifies each message against your installed skill catalog and suggests the best-fitting skill, so I invoke it directly instead of guessing.
 
@@ -238,6 +238,8 @@ hooks/
 ├── noise_filter/       # PreToolUse(Bash): trims long output of installs, builds, full test runs (node); review 2026-11-19, remove if it saves under 10%
 ├── source_of_truth/    # keeps AGENTS.md as the single source for CLAUDE.md and skills
 ├── hide_plugin_windows/   # SessionStart: wraps plugin hooks so they open no terminal window (Windows)
+├── session_temp_cleanup/  # SessionStart: deletes temp folders of chats that no longer exist
+├── script_pool/        # shared reusable scripts in .scripts/, found by SQLite FTS search (no model)
 └── token_economizer_patch/   # reapplies my patch on TokenEconomizer after updates
 tests/                  # offline tests (`python -m pytest tests`); tests/manual/ holds real-classifier scripts (run with python -m tests.manual.<name>). The last two hooks keep their tests beside them.
 run.bat web             # web interface on 127.0.0.1, opens the browser: Overview, Logs, Skills & plugins, Backup, Health
