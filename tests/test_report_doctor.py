@@ -119,6 +119,21 @@ def test_te_checks_warn_and_offer_a_fix(monkeypatch):
     assert installed == [(["codex"], True)]
 
 
+@pytest.mark.skipif(not hasattr(doctor.subprocess, "CREATE_NO_WINDOW"), reason="Windows repair path")
+def test_create_venv_runs_ensurepip_with_windowless_python(tmp_path, monkeypatch):
+    roots = []
+    launches = []
+    monkeypatch.setattr(doctor, "ROOT", str(tmp_path))
+    monkeypatch.setattr(doctor.venv, "create", lambda path, **options: roots.append((path, options)))
+    monkeypatch.setattr(doctor.subprocess, "run", lambda argv, **options: launches.append((argv, options)))
+    doctor.create_venv()
+    directory = tmp_path / ".venv"
+    assert roots == [(str(directory), {"with_pip": False})]
+    (argv, options), = launches
+    assert argv == [str(directory / "Scripts" / "pythonw.exe"), "-m", "ensurepip", "--upgrade", "--default-pip"]
+    assert options["creationflags"] == doctor.subprocess.CREATE_NO_WINDOW
+
+
 def test_stats_counts_the_window_the_day_before_and_the_outcome_classes(data):
     day = 86400
     _runs(data / "hook_a" / "runs.jsonl",

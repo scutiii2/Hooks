@@ -15,9 +15,17 @@ def test_wrap_file_wraps_once_and_keeps_command_runnable(tmp_path):
     assert h.wrap_file(f, "demo", "pw.exe", "bash.exe") == 0  # idempotent
     handler = json.loads(f.read_text())["hooks"]["SessionStart"][0]["hooks"][0]
     assert handler["statusMessage"] == "demo plugin hook"
-    # the wrapped string must round-trip to the original command through shell quoting
+    assert handler["command"] == "pw.exe" and handler["args"][-1].strip() == cmd
+
+
+def test_wrap_file_migrates_old_string_form(tmp_path):
     import shlex
-    assert shlex.split(handler["command"])[-1].strip() == cmd
+    f = tmp_path / "hooks.json"
+    old = " ".join(['"pw.exe"', f'"{h.RUN_HIDDEN}"', '"bash.exe"', "-c", shlex.quote(' "$X/run" hook')])
+    f.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": old}]}]}}))
+    assert h.wrap_file(f, "demo", "pw.exe", "bash.exe") == 1
+    handler = json.loads(f.read_text())["hooks"]["Stop"][0]["hooks"][0]
+    assert handler["command"] == "pw.exe" and handler["args"][-1].strip() == '"$X/run" hook'
 
 
 def test_wrap_file_ignores_other_shapes(tmp_path):
@@ -27,6 +35,6 @@ def test_wrap_file_ignores_other_shapes(tmp_path):
 
 
 def test_hidden_launcher_runs_wrapped_command(tmp_path):
-    cmd = h.wrap('"$X/run" || echo hi', sys.executable.replace("\\", "/"), "bash")  # starts with a quote, like te-hook
-    out = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, env={**os.environ, "X": "/nope"})
+    args = h.wrap('"$X/run" || echo hi', "bash")  # starts with a quote, like te-hook
+    out = subprocess.run([sys.executable, *args], capture_output=True, text=True, env={**os.environ, "X": "/nope"})
     assert out.stdout.strip() == "hi"

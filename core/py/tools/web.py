@@ -1,7 +1,7 @@
 """Local web page. Home runs the CLI commands; Logs shows .data/<hook>/*.jsonl, refreshed live; Review labels the
 router optimizer's rows.
 
-    python -m core.py.tools.web [--port 8765] [--page review]
+    python -m core.py.tools.web [--port 8765] [--page review] [--no-browser]
 
 Listens on 127.0.0.1 only. Prompt text stays out of the responses unless the page asks for it (Review always does).
 Decision records get the same followed / pending / ignored? status as the terminal watcher.
@@ -13,10 +13,12 @@ import shlex
 import subprocess
 import sys
 import time
+import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+from ..claude_audit import AuditError, AuditLog, Call
 from ..paths import DATA, ROOT
 from ..training_log import followed_log
 from . import report, skills_sync, transfer
@@ -120,23 +122,94 @@ def stats_for(days: int) -> dict:
 
 
 def list_commands() -> list[dict]:
-    return [{"name": n, "usage": u, "purpose": p} for n, (_, u, p) in COMMANDS.items() if n not in NOT_HERE]
+    return [{"name": n, "usage": u, "purpose": p, "confirm_changes": True}
+            for n, (_, u, p) in COMMANDS.items() if n not in NOT_HERE]
+
+
+def split_command_args(args: str) -> list[str]:
+    # Keep Windows backslashes while removing matching quotes around each argument.
+    return [word[1:-1] if len(word) > 1 and word[0] == word[-1] and word[0] in "\"'" else word
+            for word in shlex.split(args, posix=False)]
+
+
+def command_change_target(name: str, words: list[str]) -> str | None:
+    """Describe the target for web commands that can change files, hooks, or plugins."""
+    action = words[0] if words else ""
+    hosts = {"claude": "Claude Code", "codex": "Codex"}
+    both = "Claude Code and Codex"
+    if name == "settings":
+        host = "claude"
+        if "--host" in words:
+            index = words.index("--host") + 1
+            host = words[index] if index < len(words) else ""
+        return hosts.get(host, "Unrecognized host")
+    if name == "te_patch" and action != "status":
+        if action == "refresh":
+            return "Claude Code marketplace checkout"
+        return " and ".join(label for host, label in hosts.items() if host in words[1:]) or both
+    if name == "doctor" and "--fix" in words:
+        return both
+    if name == "skill_router" and action in {"on", "off"}:
+        return f"Shared skill router for {both}"
+    if name == "source_of_truth":
+        return "Project instructions shared by Claude Code and Codex"
+    return None
+
+
+def web_command_log_path() -> str:
+    return os.path.join(DATA, "core", "web_commands.jsonl")
+
+
+def recent_commands() -> list[dict]:
+    """Read a bounded audit window and expose only command metadata."""
+    try:
+        events = tail(web_command_log_path(), MAX_ROWS)
+    except FileNotFoundError:
+        return []
+    recent = {}
+    for event in events:
+        if not isinstance(event, dict) or not isinstance(call_id := event.get("call_id"), str):
+            continue
+        command = event.get("command")
+        if event.get("event") == "start" and isinstance(command, str) and command in COMMANDS:
+            started = event.get("timestamp")
+            recent[call_id] = {"command": command, "started": started if isinstance(started, (int, float)) else None,
+                               "status": "No result recorded", "code": None, "duration_ms": None}
+        elif event.get("event") == "end" and call_id in recent:
+            code = event.get("returncode")
+            elapsed = event.get("duration_ms")
+            recent[call_id].update(status="Succeeded" if code == 0 else "Failed", code=code,
+                                   duration_ms=elapsed if isinstance(elapsed, (int, float)) else None)
+            if not isinstance(code, int):
+                recent[call_id]["code"] = None
+    return list(recent.values())[-10:][::-1]
 
 
 def run_command(name: str, args: str) -> dict | None:
     """Run a CLI command and return its output; None for a name that is not offered here."""
     if name not in COMMANDS or name in NOT_HERE:
         return None
+    log = AuditLog(web_command_log_path())
+    call = Call(log, uuid.uuid4().hex)
     try:
-        # posix=False keeps Windows backslashes, but also the quote marks: drop one matching pair per word.
-        words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in shlex.split(args, posix=False)]
-        argv = resolve_command([name, *words])
+        log.append({"event": "start", "call_id": call.call_id, "command": name})
+    except AuditError:
+        return {"code": 1, "output": "Could not write the web command audit log."}
+    try:
+        argv = resolve_command([name, *split_command_args(args)])
         done = subprocess.run([sys.executable, *argv], cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True,
-                              text=True, encoding="utf-8", errors="replace", timeout=RUN_TIMEOUT)
+                              text=True, encoding="utf-8", errors="replace", timeout=RUN_TIMEOUT,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except ValueError as e:
+        call.end(2, reason="bad_arguments")
         return {"code": 2, "output": f"bad arguments: {e}"}
     except subprocess.TimeoutExpired:
+        call.end(124, reason="timeout")
         return {"code": 124, "output": f"timed out after {RUN_TIMEOUT}s"}
+    except OSError as e:
+        call.end(1, reason="launch_failed")
+        return {"code": 1, "output": f"could not start command: {e.strerror}"}
+    call.end(done.returncode)
     return {"code": done.returncode, "output": done.stdout + done.stderr}
 
 
@@ -163,6 +236,13 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok() or self.headers.get("Content-Type") != "application/json":
             return self._json(403, {"error": "forbidden"})
         route = urlparse(self.path).path
+        if route == "/api/shutdown":
+            origin = self.headers.get("Origin")
+            if origin and origin != f"http://{self.headers['Host']}":
+                return self._json(403, {"error": "forbidden origin"})
+            self._json(200, {"ok": True})
+            self.server.shutdown()  # This request runs on a worker, outside serve_forever.
+            return
         if route == "/api/review":
             try:
                 body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 65536)))
@@ -190,9 +270,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(404, {"error": "not found"})
         try:
             body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 4096)))
-            result = run_command(str(body["name"]), str(body.get("args", "")))
+            name, args = str(body["name"]), str(body.get("args", ""))
         except (ValueError, KeyError, TypeError, AttributeError):
             return self._json(400, {"error": "need {name, args}"})
+        if name in COMMANDS and name not in NOT_HERE and body.get("confirmed") is not True:
+            try:
+                target = command_change_target(name, split_command_args(args))
+            except ValueError:
+                target = None  # run_command records and reports invalid arguments.
+            if target:
+                return self._json(409, {"confirmation": {"target": target}})
+        result = run_command(name, args)
         if result is None:
             return self._json(404, {"error": "no such command"})
         self._json(200, result)
@@ -205,6 +293,9 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/":
             with open(PAGE, "rb") as f:
                 return self._send(200, f.read(), "text/html; charset=utf-8")
+        if url.path == "/hooks-web-ready.svg" and os.path.isfile(PAGE):
+            # An image lets the file:/// loading page detect readiness without CORS access.
+            return self._send(200, b'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>', "image/svg+xml")
         if url.path == "/api/review":
             try:
                 return self._json(200, web_review.queue(query.get("host", [""])[0], query.get("mode", [""])[0]))
@@ -212,6 +303,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": str(e)})
         if url.path == "/api/commands":
             return self._json(200, list_commands())
+        if url.path == "/api/recent-commands":
+            try:
+                return self._json(200, recent_commands())
+            except OSError:
+                return self._json(500, {"error": "Could not read recent commands."})
         if url.path == "/api/logs":
             return self._json(200, list_logs())
         if url.path == "/api/stats":
@@ -232,21 +328,28 @@ class Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": "not found"})
 
 
+class HooksServer(ThreadingHTTPServer):
+    # Let in-flight commands finish before the web process exits.
+    daemon_threads = False
+
+
 def main(argv: list[str]) -> int:
     port = int(argv[argv.index("--port") + 1]) if "--port" in argv else 8765
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        server = HooksServer(("127.0.0.1", port), Handler)
     except OSError as e:
         print(f"Cannot listen on port {port}: {e}", file=sys.stderr)
         return 1
     url = f"http://127.0.0.1:{port}/"
     print(f"Hook logs at {url}  (Ctrl+C to stop)")
     page = argv[argv.index("--page") + 1] if "--page" in argv else ""
-    webbrowser.open(f"{url}#{page}" if page else url)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        print()
+    with server:
+        if "--no-browser" not in argv:
+            webbrowser.open(f"{url}#{page}" if page else url)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print()
     return 0
 
 

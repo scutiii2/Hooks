@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Opening Hooks Web</title>
+  <style>
+    :root { color-scheme:light dark; font:16px/1.5 "Segoe UI", system-ui, sans-serif; }
+    body { margin:0; background:light-dark(#f6f6f7, #131412); color:light-dark(#1c1c1f, #e9e8e2); }
+    main { display:grid; align-content:center; justify-items:center; min-height:100dvh; padding:24px; box-sizing:border-box; text-align:center; }
+    h1 { margin:0; font-size:clamp(24px, 4vw, 32px); line-height:1.2; }
+    p { margin:8px 0 0; color:light-dark(#55555c, #a9aaa0); }
+    a { color:light-dark(#2f6b55, #72c19d); text-underline-offset:3px; }
+    a:focus-visible { outline:2px solid currentColor; outline-offset:4px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Opening Hooks Web</h1>
+    <p id="startup-status" role="status">Please wait while Hooks Web starts.</p>
+    <p id="startup-link" hidden><a href="http://127.0.0.1:8765/">Open Hooks Web</a></p>
+    <noscript><p><a href="http://127.0.0.1:8765/">Open Hooks Web</a> once it’s ready.</p></noscript>
+  </main>
+  <script>
+    const destination = document.querySelector("#startup-link a").href;
+    const started = Date.now();
+    const status = document.querySelector("#startup-status");
+    function checkReady() {
+      const image = new Image();
+      const timeout = setTimeout(retry, 2000);
+      function retry() {
+        clearTimeout(timeout);
+        image.onload = image.onerror = null;
+        image.removeAttribute("src");
+        if (Date.now() - started >= 30000) {
+          status.textContent = "Hooks Web hasn’t responded yet. Try opening it directly or run web.vbs again.";
+          document.querySelector("#startup-link").hidden = false;
+          return;
+        }
+        setTimeout(checkReady, 750);
+      }
+      image.onerror = retry;
+      image.onload = () => {
+        clearTimeout(timeout);
+        location.replace(destination);
+      };
+      image.src = new URL("hooks-web-ready.svg", destination).href + "?t=" + Date.now();
+    }
+    checkReady();
+  </script>
+</body>
+</html>

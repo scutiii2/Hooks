@@ -13,6 +13,9 @@ Installs TokenEconomizer for Claude Code and Codex when missing, then keeps the 
   through `core/py/claude_audit.py`; it is applied, removed and checked together with the history patch, and
   `te_patch.py` writes the recorder's path to `~/.tokeneconomizer/claude_audit_path`. `refresh` rebuilds only
   the history patch. `te_patch.py`'s own `claude plugin` commands are recorded too.
+- `winspawn-hidden.patch` (Windows only): when a chat is deleted or the app closes, the plugin's `SessionEnd` fold falls back to
+  starting its helper through WMI with `python.exe`, which opens a console window. The patch uses `pythonw.exe` there.
+  Applied, removed and checked with the other patches.
 - Per-host switch: Claude `enabledPlugins`, Codex `[plugins."tokeneconomizer@tokeneconomizer"] enabled`. A host switched off is not installed or patched.
 
 ```

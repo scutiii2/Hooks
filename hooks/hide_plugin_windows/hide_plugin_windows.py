@@ -3,7 +3,7 @@
 
 Plugin hooks (tokeneconomizer, superpowers, caveman, ponytail) run `sh`, `cmd` or `node` straight
 from Claude Code, which has no console, so each run flashes a window. On SessionStart this wraps every
-command hook of the installed plugins in `pythonw run_hidden.py bash -c '<command>'`, which runs it
+command hook of the installed plugins as `pythonw run_hidden.py bash -c '<command>'` in exec form (`args`, no outer bash), which runs it
 with no window and relays stdin, stdout and the exit code. It also gives the hook a status message
 naming its plugin, so the label Claude Code shows says where the hook comes from.
 
@@ -30,10 +30,11 @@ PATTERNS = ("*/*/*/hooks/hooks.json", "*/*/*/hooks/claude-*.json", "*/*/*/.claud
 GIT_BASH = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git" / "bin" / "bash.exe"
 
 
-def wrap(command: str, pythonw: str, bash: str) -> str:
+def wrap(command: str, bash: str) -> list[str]:
+    # args of `pythonw`: exec form, so Claude Code starts pythonw directly and no outer bash console opens.
     # the leading space makes Windows quote the argument whole; without it a command that starts
     # with a quote reaches bash cut in half
-    return " ".join([f'"{pythonw}"', f'"{RUN_HIDDEN}"', f'"{bash}"', "-c", shlex.quote(" " + command)])
+    return [RUN_HIDDEN, bash, "-c", " " + command]
 
 
 def wrap_file(path: Path, plugin: str, pythonw: str, bash: str) -> int:
@@ -50,9 +51,15 @@ def wrap_file(path: Path, plugin: str, pythonw: str, bash: str) -> int:
         for group in groups if isinstance(groups, list) else []:
             for handler in group.get("hooks", []) if isinstance(group, dict) else []:
                 command = handler.get("command") if isinstance(handler, dict) else None
-                if handler.get("type") != "command" or not isinstance(command, str) or "run_hidden.py" in command:
+                if handler.get("type") != "command" or not isinstance(command, str) or "args" in handler:
                     continue
-                handler["command"] = wrap(command, pythonw, bash)
+                if "run_hidden.py" in command:  # old string form: `"pw" "run_hidden" "bash" -c '<cmd>'`
+                    parts = shlex.split(command)
+                    if len(parts) != 5:
+                        continue
+                    command = parts[4].strip()
+                handler["command"] = pythonw
+                handler["args"] = wrap(command, bash)
                 handler.setdefault("statusMessage", f"{plugin} plugin hook")
                 changed += 1
     if changed:

@@ -1,0 +1,15 @@
+diff --git a/tokeneconomizer/plugin/winspawn.py b/tokeneconomizer/plugin/winspawn.py
+index db73cb6..026a413 100644
+--- a/tokeneconomizer/plugin/winspawn.py
++++ b/tokeneconomizer/plugin/winspawn.py
+@@ -42,7 +42,9 @@ def _spawn_wmi(cmd, cwd, env, log_path):
+                                 dir=os.path.dirname(log_path))
+     with os.fdopen(fd, "w") as fh:
+         json.dump({"cmd": cmd, "cwd": cwd, "env": env, "log": log_path}, fh)
+-    line = subprocess.list2cmdline([sys.executable, os.path.abspath(__file__), spec])
++    # WMI starts the helper with no creation flags: python.exe would open a console, pythonw.exe does not
++    gui = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
++    line = subprocess.list2cmdline([gui if os.path.exists(gui) else sys.executable, os.path.abspath(__file__), spec])
+     ps = ("$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments "
+           "@{ CommandLine = '%s'; CurrentDirectory = '%s' }; exit $r.ReturnValue"
+           % (line.replace("'", "''"), cwd.replace("'", "''")))

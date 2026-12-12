@@ -106,14 +106,22 @@ def test_run_says_why_it_failed_and_finds_cmd_shims(tmp_path, monkeypatch):
 
 def test_install_cli_asks_first_and_checks_the_result(monkeypatch, capsys):
     ran = []
+    flags = []
     monkeypatch.setattr(te_patch, "find", lambda p: None)
-    monkeypatch.setattr(te_patch.subprocess, "run", lambda cmd, **k: ran.append(cmd) or type("R", (), {"returncode": 0})())
+
+    def fake_run(cmd, *, creationflags):
+        ran.append(cmd)
+        flags.append(creationflags)
+        return type("R", (), {"returncode": 0})()
+
+    monkeypatch.setattr(te_patch.subprocess, "run", fake_run)
     monkeypatch.setattr("builtins.input", lambda prompt="": "n")
     assert te_patch.install_cli() == 1 and not ran  # said no to both: nothing runs
     assert capsys.readouterr().out.count("official installer") == 2
     assert te_patch.install_cli(["codex"], yes=True) == 1 and len(ran) == 1 and "chatgpt.com/codex/install" in ran[0][-1]  # ran, still not found
     ran.clear()
     assert te_patch.install_cli(["claude"], yes=True) == 1 and "claude.ai/install" in ran[0][-1]
+    assert flags == [te_patch.NO_WINDOW, te_patch.NO_WINDOW]
     monkeypatch.setattr(te_patch, "find", lambda p: "C:/x/" + p + ".exe")
     ran.clear()
     assert te_patch.install_cli() == 0 and not ran  # both installed: nothing runs
@@ -215,12 +223,21 @@ def test_claude_commands_are_audited_and_skipped_when_they_cannot_be(monkeypatch
 
 def test_ensure_warns_when_claude_calls_cannot_be_audited(tmp_path, monkeypatch):
     monkeypatch.setattr(te_patch, "apply", lambda t, p: "applied")
+    monkeypatch.setattr(te_patch, "hidden_apply", lambda t, p: "applied")
     monkeypatch.setattr(te_patch, "audit_apply", lambda t, p: "conflict")
     host = Fake(True, tmp_path)
     host.n, host.audited = 1, True
     assert any("NOT audited" in n for n in te_patch.ensure([host]))
     monkeypatch.setattr(te_patch, "audit_apply", lambda t, p: "applied")
     assert te_patch.ensure([host]) == []
+
+
+def test_hidden_patch_is_found_and_matches_the_installed_file():
+    """The real patch reverses cleanly on the installed plugin (applied) or applies to it (missing), never conflicts."""
+    names = [p.name for p in te_patch.hidden_patches()]
+    assert names == ["winspawn-hidden.patch"]
+    for target, prefix in te_patch.ClaudeHost().targets():
+        assert te_patch._family_state(te_patch.hidden_patches(), target, prefix)[0] in ("applied", "missing")
 
 
 def test_audit_patch_applies_and_removes_beside_the_history_patch(tmp_path, monkeypatch):

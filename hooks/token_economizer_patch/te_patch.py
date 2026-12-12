@@ -325,15 +325,36 @@ def audit_patches() -> list[Path]:
     return sorted(HERE.glob("claude-audit*.patch"), key=lambda p: p.stat().st_mtime, reverse=True)
 
 
-def audit_state(target: Path, prefix: str) -> tuple[str, Path | None]:
-    """(applied | missing | conflict, the patch that fits)."""
-    for p in audit_patches():
+def _family_state(patch_files: list[Path], target: Path, prefix: str) -> tuple[str, Path | None]:
+    """(applied | missing | conflict, the patch that fits) for one family of patches."""
+    for p in patch_files:
         if _git_apply(target, prefix, p, "--reverse", "--check"):
             return "applied", p
-    for p in audit_patches():
+    for p in patch_files:
         if _git_apply(target, prefix, p, "--check"):
             return "missing", p
     return "conflict", None
+
+
+def audit_state(target: Path, prefix: str) -> tuple[str, Path | None]:
+    return _family_state(audit_patches(), target, prefix)
+
+
+def hidden_patches() -> list[Path]:
+    """Patches that stop the plugin's detached `te fold` from opening a console window on Windows."""
+    return sorted(HERE.glob("winspawn-hidden*.patch"), key=lambda p: p.stat().st_mtime, reverse=True)
+
+
+def hidden_apply(target: Path, prefix: str) -> str:
+    s, p = _family_state(hidden_patches(), target, prefix)
+    return "applied now" if s == "missing" and _git_apply(target, prefix, p) else s
+
+
+def hidden_remove(target: Path, prefix: str) -> str:
+    s, p = _family_state(hidden_patches(), target, prefix)
+    if s == "applied" and _git_apply(target, prefix, p, "--reverse"):
+        return "removed"
+    return "not applied" if s == "missing" else s
 
 
 def audit_apply(target: Path, prefix: str) -> str:
@@ -352,12 +373,15 @@ def audit_remove(target: Path, prefix: str) -> str:
 
 def patch_all(h: Host, target: Path, prefix: str) -> str:
     history = apply(target, prefix)
+    if os.name == "nt":
+        history += f", hidden {hidden_apply(target, prefix)}"
     return f"{history}, audit {audit_apply(target, prefix)}" if h.audited else history
 
 
 def unpatch_all(h: Host, target: Path, prefix: str) -> str:
     audit = f", audit {audit_remove(target, prefix)}" if h.audited else ""
-    return remove(target, prefix) + audit
+    hidden = f", hidden {hidden_remove(target, prefix)}" if os.name == "nt" else ""
+    return remove(target, prefix) + hidden + audit
 
 
 def ensure(hosts=HOSTS) -> list[str]:
@@ -379,6 +403,13 @@ def ensure(hosts=HOSTS) -> list[str]:
                 elif a != "applied":
                     notes.append(f"WARNING: TokenEconomizer's CLI calls are NOT audited on {h.name} ({t.name}): "
                                  f"audit patch {a}.")
+            if os.name == "nt":
+                w = hidden_apply(t, prefix)
+                if w == "applied now":
+                    notes.append(f"Hidden-window patch applied to {h.name} ({t.name}).")
+                elif w == "conflict":
+                    notes.append(f"WARNING: a console window may flash when a chat ends on {h.name} ({t.name}): "
+                                 "hidden-window patch conflicts with the update.")
             r = apply(t, prefix)
             if r == "applied now":
                 notes.append(f"History patch applied to {h.name} ({t.name}).")
@@ -497,7 +528,7 @@ def install_cli(names: list[str] | None = None, yes: bool = False) -> int:
             print("Skipped.")
             code = 1
             continue
-        if subprocess.run(cmd).returncode:
+        if subprocess.run(cmd, creationflags=NO_WINDOW).returncode:
             print(f"The installer failed; see its message above, or install by hand: {docs}")
             code = 1
             continue
@@ -539,7 +570,8 @@ def main(argv: list[str]) -> int:
             for t, p in h.targets():
                 s, pf = state(t, p)
                 print(f"  {t}: {s}" + (f" ({pf.name})" if pf else "")
-                      + (f", audit {audit_state(t, p)[0]}" if h.audited else ""))
+                      + (f", audit {audit_state(t, p)[0]}" if h.audited else "")
+                      + (f", hidden {_family_state(hidden_patches(), t, p)[0]}" if os.name == "nt" else ""))
     elif cmd == "rebuild":
         for h in chosen:  # clean reinstall: uninstall, then ensure() installs and patches
             for tg, p in h.targets():

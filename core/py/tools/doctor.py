@@ -28,6 +28,21 @@ def venv_python() -> str:
     return os.path.join(ROOT, ".venv", "Scripts" if os.name == "nt" else "bin", "python.exe" if os.name == "nt" else "python")
 
 
+def create_venv():
+    directory = os.path.join(ROOT, ".venv")
+    if os.name != "nt":
+        venv.create(directory, with_pip=True)
+        return
+    # ensurepip reuses its interpreter to launch pip, so use the windowless build here too.
+    venv.create(directory, with_pip=False)
+    env = dict(os.environ, VIRTUAL_ENV=directory)
+    env.pop("PYTHONHOME", None)
+    env.pop("PYTHONPATH", None)
+    windowless_python = os.path.join(directory, "Scripts", "pythonw.exe")
+    subprocess.run([windowless_python, "-m", "ensurepip", "--upgrade", "--default-pip"],
+                   cwd=directory, env=env, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+
+
 words = manage_hooks.command_words
 
 
@@ -109,10 +124,11 @@ def fixes() -> list[tuple[str, callable]]:
     """(what it does, how) for each problem this tool can repair on its own."""
     todo = []
     if not os.path.exists(venv_python()):
-        todo.append(("create .venv", lambda: venv.create(os.path.join(ROOT, ".venv"), with_pip=True)))
+        todo.append(("create .venv", create_venv))
     if not transfer._gcm():
         todo.append(("install the cryptography package (AES-GCM for encrypted backups)",
-                     lambda: subprocess.run([sys.executable, "-m", "pip", "install", "cryptography"], check=False)))
+                     lambda: subprocess.run([sys.executable, "-m", "pip", "install", "cryptography"], check=False,
+                                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))))
     for host, target in (("claude", manage_hooks.CLAUDE_TARGET), ("codex", manage_hooks.CODEX_TARGET)):
         if any("not installed" in t or "does not exist" in t for level, t in check_config(host, target) if level == WARN):
             todo.append((f"install the hooks of this folder in {host} ({target})", lambda h=host, t=target: manage_hooks.add(t, h)))

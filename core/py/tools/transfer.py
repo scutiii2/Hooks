@@ -188,5 +188,6 @@ _DIALOG = ("import tkinter as t, tkinter.filedialog as f; r = t.Tk(); r.withdraw
 
 def pick_folder() -> str:
     """Native folder dialog on the machine running this server (it is localhost only); '' when cancelled."""
-    done = subprocess.run([sys.executable, "-c", _DIALOG], capture_output=True, text=True, timeout=300)
+    done = subprocess.run([sys.executable, "-c", _DIALOG], capture_output=True, text=True, timeout=300,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return os.path.normpath(done.stdout.strip()) if done.stdout.strip() else ""
