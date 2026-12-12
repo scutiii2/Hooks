@@ -39,6 +39,17 @@ def test_search_stems_synonyms_and_ignores_unrelated_text(tmp_path):
     assert _names(s.search("remove duplicate photos from kitchen garden", tmp_path)) == ["dups.py"]
 
 
+def test_common_words_do_not_match_or_flag_duplicates(tmp_path):
+    pool = tmp_path / "pool"
+    _script(pool, "dups.py", "List duplicate files in a folder. Read-only.", "duplicate, hash, copies")
+    s = ScriptStore(pool)
+    assert s.search("folders missing readme", tmp_path) == []  # "folder" alone is not a reason to match
+    other = {"purpose": "List sub-folders with no README. Read-only.", "keywords": "readme, missing, audit"}
+    assert s.similar("readme.py", other) == []  # shared filler words are not a duplicate
+    same = {"purpose": "x", "keywords": "duplicate, hash, copies"}
+    assert _names(s.similar("copies.py", same)) == ["dups.py"]  # shared keywords are
+
+
 def test_tags_filter_by_project(tmp_path):
     pool = tmp_path / "pool"
     _script(pool, "locks.py", "Check lockfile", "lockfile", tags="pnpm")

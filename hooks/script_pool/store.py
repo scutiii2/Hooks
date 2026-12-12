@@ -29,6 +29,7 @@ STOP_WORDS = frozenset("""
     see should some than that the their them then there these they this through
     tool tools use using want was were what when where which who why will with
     would work write you your
+    dir directories directory folder folders list
 """.split())
 MARKERS = {
     "git": (".git",),
@@ -254,8 +255,9 @@ class ScriptStore:
         return self._run("search", lookup, [])
 
     def similar(self, name: str, header: dict[str, str]) -> list[Match]:
-        """Require two matching term groups for duplicate suggestions."""
-        groups = _query_groups(f"{Path(name).stem} {header['keywords']} {header['purpose']}")[:12]
+        """Require two matching term groups for duplicate suggestions. Only the name and the keywords count:
+        the purpose sentence shares filler words (list, read, only) with unrelated scripts."""
+        groups = _query_groups(f"{Path(name).stem} {header['keywords']}")[:12]
         query = " OR ".join(f"({left} AND {right})" for left, right in combinations(groups, 2))
         if not query:
             return []
