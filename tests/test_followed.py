@@ -80,7 +80,7 @@ def test_manage_hooks_idempotence():
         follow = added["hooks"]["PostToolUse"][0]["hooks"]
         assert follow == [other, {"type": "command", "command": manage_hooks.PYTHON_EXE,
                                   "args": [manage_hooks.RUN_HOOK, "core.py.tools.log_followed"], "timeout": 5}]
-        assert len(added["hooks"]["UserPromptSubmit"][0]["hooks"]) == 2
+        assert len(added["hooks"]["UserPromptSubmit"][0]["hooks"]) == 3  # other + skill_router + script_pool
         manage_hooks.add(str(path))
         assert json.loads(path.read_text()) == added
         manage_hooks.remove(str(path))
