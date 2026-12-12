@@ -1,4 +1,4 @@
-"""Export/import of .data and .memory as a zip (optionally encrypted), plus the web endpoints."""
+"""Export/import of .data, .memory and .scripts as a zip (optionally encrypted), plus the web endpoints."""
 import json
 import os
 import threading
@@ -14,13 +14,17 @@ from core.py.tools import transfer, web
 
 @pytest.fixture
 def roots(tmp_path, monkeypatch):
-    data, memory = tmp_path / "d", tmp_path / "m"
+    data, memory, scripts = tmp_path / "d", tmp_path / "m", tmp_path / "s"
+    scripts.mkdir()
+    (scripts / "a.py").write_text("print(1)\n")
+    (scripts / "index.db").write_text("cache")  # rebuilt on use: not backed up
     (data / "skill_router").mkdir(parents=True)
     (memory / "core").mkdir(parents=True)
     (data / "skill_router" / "state.json").write_text('{"enabled": true}')
     (memory / "core" / "labeled.jsonl").write_text("x\n")
     monkeypatch.setattr(paths, "DATA", str(data))
     monkeypatch.setattr(paths, "MEMORY", str(memory))
+    monkeypatch.setattr(paths, "SCRIPTS", str(scripts))
     return data, memory
 
 
@@ -36,12 +40,14 @@ def _restored(data, memory):
 
 def test_zip_round_trip(roots, tmp_path):
     out = transfer.export_to(str(tmp_path / "backup"))
-    assert (out["data"], out["memory"]) == (1, 1) and out["file"].endswith(".zip")
+    assert (out["data"], out["memory"], out["scripts"]) == (1, 1, 1) and out["file"].endswith(".zip")
     with zipfile.ZipFile(out["file"]) as z:
-        assert sorted(z.namelist()) == ["data/skill_router/state.json", "memory/core/labeled.jsonl"]
+        assert sorted(z.namelist()) == ["data/skill_router/state.json", "memory/core/labeled.jsonl", "scripts/a.py"]
+    os.remove(os.path.join(paths.SCRIPTS, "a.py"))
     _damage(*roots)
     assert transfer.import_from(out["file"])["data"] == 1  # by file
     _restored(*roots)
+    assert os.path.isfile(os.path.join(paths.SCRIPTS, "a.py"))
     _damage(*roots)
     assert transfer.import_from(str(tmp_path / "backup"))["file"] == out["file"]  # by folder: newest backup
     _restored(*roots)
@@ -104,7 +110,7 @@ def test_endpoint_rejects_foreign_host(roots, tmp_path):
         req = urllib.request.Request(url, json.dumps({"folder": str(tmp_path / "o"), "password": "pw"}).encode(),
                                      {"Content-Type": "application/json"})
         files = json.load(urllib.request.urlopen(req))["files"]
-        assert (files["data"], files["memory"]) == (1, 1) and files["file"].endswith(".hbk")
+        assert (files["data"], files["memory"], files["scripts"]) == (1, 1, 1) and files["file"].endswith(".hbk")
         req = urllib.request.Request(url, b"{}", {"Content-Type": "text/plain"})
         with pytest.raises(urllib.error.HTTPError) as e:
             urllib.request.urlopen(req)

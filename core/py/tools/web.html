@@ -676,6 +676,7 @@
             <div class="contents">
               <div><b>.data</b><small>logs, state, stats</small></div>
               <div><b>.memory</b><small>labeled learning examples</small></div>
+              <div><b>.scripts</b><small>shared script pool</small></div>
             </div>
             <div><span class="label">Save to folder</span>
               <div class="inline"><input class="field mono" id="bk-folder" placeholder="Folder for the backup file" aria-label="Folder for the backup"><button class="btn" id="bk-pick"><svg class="i"><use href="#i-folder"/></svg>Browse</button></div></div>
@@ -1367,7 +1368,7 @@ async function transfer(kind) {
   store(kind === "export" ? "backup-folder" : "backup-source", folder);
   try {
     const j = await post("/api/" + kind, { folder, password: (kind === "export" ? $("#bk-pw") : $("#bk-pw2")).value });
-    showOut("#bk-out", j.error ? j.error : `${kind} done: ${j.files.data} data files, ${j.files.memory} memory files\n${j.files.file}`);
+    showOut("#bk-out", j.error ? j.error : `${kind} done: ${j.files.data} data files, ${j.files.memory} memory files, ${j.files.scripts} scripts\n${j.files.file}`);
     if (!j.error) toast(kind === "export" ? "Backup written" : "Backup imported");
   } catch (e) { showOut("#bk-out", unreachable); }
 }

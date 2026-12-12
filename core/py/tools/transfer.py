@@ -1,5 +1,5 @@
 """Back up the hooks' local state to a zip file and restore it: `.data/` (logs, state, stats) and
-`.memory/` (labeled examples).
+`.memory/` (labeled examples) and `.scripts/` (the shared script pool; its search index is rebuilt, so it is left out).
 
 Export writes `hooks-backup-<time>.zip` into a folder, or `.hbk` when a password is given. A zip has
 `data/` and `memory/` inside. Import takes that file, or a folder (newest backup file in it, else the
@@ -27,7 +27,8 @@ import zipfile
 
 from .. import paths
 
-PARTS = (("data", "DATA"), ("memory", "MEMORY"))  # folder name in the backup, attribute of paths
+PARTS = (("data", "DATA"), ("memory", "MEMORY"), ("scripts", "SCRIPTS"))  # folder name in the backup, attribute of paths
+SKIP = {"scripts": {"index.db", "index.db-journal", ".index.lock"}}  # rebuilt from the scripts, and may be locked
 MAGIC = b"HKBK1"
 MAGIC2 = b"HKBK2"
 PREFIX = "hooks-backup-"
@@ -120,6 +121,8 @@ def export_to(folder: str, password: str = "") -> dict:
             src, counts[name] = getattr(paths, attr), 0
             for root, _, files in os.walk(src):
                 for f in files:
+                    if f in SKIP.get(name, ()):
+                        continue
                     full = os.path.join(root, f)
                     z.write(full, f"{name}/{os.path.relpath(full, src).replace(os.sep, '/')}")
                     counts[name] += 1
