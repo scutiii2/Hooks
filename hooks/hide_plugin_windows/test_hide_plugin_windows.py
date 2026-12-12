@@ -35,6 +35,7 @@ def test_wrap_file_ignores_other_shapes(tmp_path):
 
 
 def test_hidden_launcher_runs_wrapped_command(tmp_path):
-    args = h.wrap('"$X/run" || echo hi', "bash")  # starts with a quote, like te-hook
+    bash = str(h.GIT_BASH) if h.GIT_BASH.exists() else "bash"  # a bare `bash` can be the WSL launcher on Windows
+    args = h.wrap('"$X/run" || echo hi', bash)  # starts with a quote, like te-hook
     out = subprocess.run([sys.executable, *args], capture_output=True, text=True, env={**os.environ, "X": "/nope"})
     assert out.stdout.strip() == "hi"
