@@ -13,7 +13,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python }}
-      - run: uv run --with pytest --with cryptography pytest -q tests hooks/token_economizer_patch/test_te_patch.py hooks/source_of_truth
+      - run: uv run --with pytest --with cryptography python -m pytest -q tests hooks/token_economizer_patch/test_te_patch.py hooks/source_of_truth
       # Windows-only hooks: hide_plugin_windows runs run_hidden.py with a Windows process flag
       - if: runner.os == 'Windows'
-        run: uv run --with pytest pytest -q hooks/hide_plugin_windows hooks/session_temp_cleanup
+        run: uv run --with pytest python -m pytest -q hooks/hide_plugin_windows hooks/session_temp_cleanup
